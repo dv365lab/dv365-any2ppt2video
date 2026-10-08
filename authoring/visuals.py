@@ -1,0 +1,599 @@
+"""Validated, source-grounded visual data rendered as native editable objects.
+
+The schema carries facts and relations only. Geometry is deterministic; model
+output cannot supply executable SVG, HTML, arbitrary URLs, or filesystem paths.
+"""
+from __future__ import annotations
+
+import math
+from pathlib import Path
+import re
+import unicodedata
+
+from pptx.dml.color import RGBColor
+from pptx.enum.shapes import MSO_CONNECTOR, MSO_SHAPE
+from pptx.enum.text import PP_ALIGN, MSO_ANCHOR
+from pptx.oxml.xmlchemy import OxmlElement
+from pptx.util import Inches, Pt
+
+
+KINDS = ("architecture", "flow", "sequence", "comparison", "image", "none")
+VISUAL_LIMITS = {"kinds": list(KINDS), "nodes": 6, "edges": 8, "node_label_chars": 16,
+                 "node_detail_chars": 40, "edge_label_chars": 24,
+                 "visual_page_bullets": 2, "visual_bullet_chars": 40}
+
+
+def _text(value, label, maximum, *, empty=True):
+    if value is None and empty:
+        return ""
+    if not isinstance(value, str) or (not empty and not value.strip()) or len(value) > maximum:
+        raise ValueError(f"图示 {label} 必须是{'非空' if not empty else ''}文本，最多 {maximum} 字")
+    if any(ord(char) < 32 and char not in "\n\t" for char in value):
+        raise ValueError(f"图示 {label} 含非法控制字符")
+    return value.strip()
+
+
+def validate_visual(value, assets=None):
+    if value is None:
+        return None
+    if not isinstance(value, dict) or value.get("kind") not in KINDS:
+        raise ValueError("图示 visual.kind 不受支持")
+    kind = value["kind"]
+    if kind == "none":
+        return None
+    refs = value.get("source_refs")
+    if not isinstance(refs, list) or not refs or not all(isinstance(v, str) and v.strip() for v in refs):
+        raise ValueError("图示必须提供 source_refs，以便核对资料依据")
+    result = {"kind": kind, "title": _text(value.get("title", ""), "title", 40),
+              "caption": _text(value.get("caption", ""), "caption", 80), "source_refs": list(dict.fromkeys(refs))}
+    if kind == "image":
+        key = _text(value.get("asset_id"), "asset_id", 150, empty=False)
+        if assets is not None:
+            record = assets.get(key)
+            if record is None:
+                raise ValueError(f"图片 asset_id 未登记: {key}")
+            path = Path(record.get("path", "") if isinstance(record, dict) else record).expanduser().resolve()
+            if not path.is_file() or path.suffix.lower() not in {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif", ".tif", ".tiff"}:
+                raise ValueError(f"登记的图片文件不可读取: {key}")
+        result["asset_id"] = key
+    elif kind == "comparison":
+        columns = value.get("columns")
+        if not isinstance(columns, list) or len(columns) != 2:
+            raise ValueError("对比图需要恰好两栏 columns")
+        result["columns"] = []
+        for column in columns:
+            if not isinstance(column, dict) or not isinstance(column.get("items"), list) or not 1 <= len(column["items"]) <= 3:
+                raise ValueError("对比图每栏需要 1–3 条 items")
+            result["columns"].append({"title": _text(column.get("title"), "column.title", 16, empty=False),
+                                       "items": [_text(t, "column.items", 28, empty=False) for t in column["items"]]})
+    else:
+        nodes, edges = value.get("nodes"), value.get("edges")
+        maximum = 4 if kind == "sequence" else 6
+        if not isinstance(nodes, list) or not 2 <= len(nodes) <= maximum:
+            raise ValueError(f"图示需要 2–{maximum} 个节点")
+        edge_limit = 6 if kind == "sequence" else 8
+        if not isinstance(edges, list) or not 1 <= len(edges) <= edge_limit:
+            raise ValueError(f"图示需要 1–{edge_limit} 条有方向的连接")
+        result["nodes"], identifiers = [], set()
+        for node in nodes:
+            if not isinstance(node, dict):
+                raise ValueError("图示节点必须是对象")
+            identifier = _text(node.get("id"), "node.id", 60, empty=False)
+            if not re.fullmatch(r"[A-Za-z0-9_-]+", identifier) or identifier in identifiers:
+                raise ValueError("图示节点 id 必须唯一且仅含英文字母、数字、下划线、短横线")
+            identifiers.add(identifier)
+            result["nodes"].append({"id": identifier, "label": _text(node.get("label"), "node.label", 16, empty=False),
+                                     "detail": _text(node.get("detail", ""), "node.detail", 40)})
+        result["edges"] = []
+        for edge in edges:
+            if not isinstance(edge, dict) or edge.get("from") not in identifiers or edge.get("to") not in identifiers:
+                raise ValueError("图示连接引用了不存在的节点")
+            if edge["from"] == edge["to"]:
+                raise ValueError("图示暂不支持节点自环，请在 Notes 解释该内部行为")
+            result["edges"].append({"from": edge["from"], "to": edge["to"], "label": _text(edge.get("label", ""), "edge.label", 24)})
+    return result
+
+
+def asset_path(visual, assets):
+    record = assets[visual["asset_id"]]
+    return Path(record["path"] if isinstance(record, dict) else record).expanduser().resolve()
+
+
+def _lines(text, width, size):
+    budget = width * 72 / size
+    lines = []
+    for paragraph in text.split("\n"):
+        row, units = "", 0
+        for token in re.findall(r"[A-Za-z0-9_./:+-]+|[^A-Za-z0-9_./:+-]", paragraph):
+            cost = sum(1 if unicodedata.east_asian_width(char) in "WF" else .56 for char in token)
+            if row and units + cost > budget:
+                lines.append(row)
+                row, units = "", 0
+            if cost > budget:
+                for char in token:
+                    if row and units + .56 > budget:
+                        lines.append(row)
+                        row, units = "", 0
+                    row += char
+                    units += .56
+                continue
+            row += token
+            units += cost
+        lines.append(row)
+    return lines
+
+
+def _shape_text(shape, text, *, size=15, color="2B2F36", bold=False, center=False,
+                line_height_factor=1.19, vertical_margin=.035):
+    frame = shape.text_frame
+    frame.clear()
+    frame.margin_left = frame.margin_right = Inches(.06)
+    frame.margin_top = frame.margin_bottom = Inches(vertical_margin)
+    frame.word_wrap = False
+    frame.vertical_anchor = MSO_ANCHOR.MIDDLE
+    rows = _lines(text, shape.width / 914400 - .12, size)
+    if len(rows) * size * line_height_factor > (shape.height / 914400 - 2 * vertical_margin) * 72 + .5:
+        raise ValueError(f"图示文字放不下，请精简标签或拆分图示：{text[:35]}")
+    for index, row in enumerate(rows):
+        paragraph = frame.paragraphs[0] if index == 0 else frame.add_paragraph()
+        paragraph.text = row
+        paragraph.font.name = "Microsoft YaHei"
+        paragraph.font.size = Pt(size)
+        paragraph.font.bold = bold
+        paragraph.font.color.rgb = RGBColor.from_string(color)
+        paragraph.alignment = PP_ALIGN.CENTER if center else PP_ALIGN.LEFT
+        paragraph.line_spacing = line_height_factor
+
+
+def _textbox(slide, text, box, **style):
+    x, y, w, h = box
+    shape = slide.shapes.add_textbox(Inches(x), Inches(y), Inches(w), Inches(h))
+    shape.name = "Visual Text"
+    _shape_text(shape, text, **style)
+    return shape
+
+
+def _node(slide, node, box):
+    x, y, w, h = box
+    shape = slide.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE, Inches(x), Inches(y), Inches(w), Inches(h))
+    shape.name = "Visual Node " + node["id"]
+    shape.fill.solid()
+    shape.fill.fore_color.rgb = RGBColor.from_string("EEF3F9")
+    shape.line.color.rgb = RGBColor.from_string("2E70BD")
+    shape.line.width = Pt(1.4)
+    label_size, detail_size, leading, margin = 15, 12, 1.19, .035
+    for candidate in ((15, 12, 1.19, .035), (14, 11, 1.12, .022), (13, 10, 1.1, .02)):
+        label_size, detail_size, leading, margin = candidate
+        needed = _node_height(node, w, label_size, detail_size, leading, margin)
+        if needed <= h + .005:
+            break
+    else:
+        raise ValueError(f"图示节点说明过长，无法完整容纳：{node['label']}")
+    style = {"line_height_factor": leading, "vertical_margin": margin}
+    if node.get("detail"):
+        _shape_text(shape, "", size=14)
+        label_height = len(_lines(node["label"], w - .2, label_size)) * label_size * leading / 72 + 2 * margin
+        _textbox(slide, node["label"], (x + .04, y + .02, w - .08, label_height), size=label_size, bold=True, center=True, **style)
+        _textbox(slide, node["detail"], (x + .04, y + label_height + .02, w - .08, h - label_height - .04), size=detail_size, center=True, **style)
+    else:
+        _shape_text(shape, node["label"], size=label_size, bold=True, center=True, **style)
+    return shape
+
+
+def _node_height(node, width, label_size=15, detail_size=12, leading=1.19, margin=.035):
+    if node.get("detail"):
+        title = len(_lines(node["label"], width - .2, label_size)) * label_size * leading / 72
+        detail = len(_lines(node["detail"], width - .2, detail_size)) * detail_size * leading / 72
+        return title + detail + 4 * margin + .04
+    return len(_lines(node["label"], width - .12, label_size)) * label_size * leading / 72 + 2 * margin + .02
+
+
+def _arrow(slide, start, end, label="", label_box=None, *, dashed=False, label_size=11.5):
+    shape = slide.shapes.add_connector(MSO_CONNECTOR.STRAIGHT, Inches(start[0]), Inches(start[1]), Inches(end[0]), Inches(end[1]))
+    shape.name = "Visual Connector"
+    shape.line.color.rgb = RGBColor.from_string("266CBD")
+    shape.line.width = Pt(1.65)
+    line = shape._element.spPr.get_or_add_ln()
+    end_marker = OxmlElement("a:tailEnd")
+    end_marker.set("type", "triangle")
+    line.append(end_marker)
+    if dashed:
+        from pptx.enum.dml import MSO_LINE_DASH_STYLE
+        shape.line.dash_style = MSO_LINE_DASH_STYLE.DASH
+    if label:
+        if label_box is None:
+            left, right = sorted((start[0], end[0]))
+            label_box = (left, min(start[1], end[1]) - .32, max(right - left, .85), .3)
+        caption = _textbox(slide, label, label_box, size=label_size, center=True, color="34526F")
+        caption.name = "Visual Edge Label"
+    return shape
+
+
+def _poly_arrow(slide, points, color="266CBD"):
+    builder = slide.shapes.build_freeform(Inches(points[0][0]), Inches(points[0][1]))
+    builder.add_line_segments([(Inches(px), Inches(py)) for px, py in points[1:]], close=False)
+    shape = builder.convert_to_shape()
+    shape.name = "Visual Connector"
+    shape.fill.background()
+    shape.line.color.rgb = RGBColor.from_string(color)
+    shape.line.width = Pt(1.15)
+    marker = OxmlElement("a:tailEnd")
+    marker.set("type", "triangle")
+    shape._element.spPr.get_or_add_ln().append(marker)
+    return shape
+
+
+def _routed_arrow(slide, start, end, label, lane_y, lane_index):
+    """Keep dense bidirectional labels on separate, explicitly routed wires."""
+    direction = 1 if end[0] > start[0] else -1
+    rail = .07 + lane_index * .025
+    left_rail, right_rail = start[0] + direction * rail, end[0] - direction * rail
+    points = [start, (left_rail, start[1]), (left_rail, lane_y),
+              (right_rail, lane_y), (right_rail, end[1]), end]
+    color = "266CBD" if direction > 0 else "16826F"
+    shape = _poly_arrow(slide, points, color)
+    width = abs(right_rail - left_rail) - .02
+    height = max(.23, len(_lines(label, width - .12, 10)) * 11 / 72 + .035)
+    caption = _textbox(slide, label, (min(left_rail, right_rail) + .01, lane_y - height - .015, width, height),
+                       size=10, color=color, center=True, line_height_factor=1.1, vertical_margin=.015)
+    caption.name = "Visual Edge Label"
+    return shape
+
+
+def _architecture_levels(visual):
+    identifiers = [node["id"] for node in visual["nodes"]]
+    # Reverse response edges share a link with the request; only the first
+    # directed edge chooses placement. Both remain visible in the diagram.
+    pairs, links = set(), []
+    for edge in visual["edges"]:
+        pair = frozenset((edge["from"], edge["to"]))
+        if pair not in pairs:
+            pairs.add(pair)
+            links.append((edge["from"], edge["to"]))
+    incoming = {target for _, target in links}
+    connected = {identifier for pair in links for identifier in pair}
+    levels = {node: 0 for node in identifiers if node in connected and node not in incoming}
+    if not levels:
+        levels[identifiers[0]] = 0
+    for _ in identifiers:
+        for source, target in links:
+            if source in levels and target not in levels:
+                levels[target] = levels[source] + 1
+    for identifier in identifiers:
+        levels.setdefault(identifier, max(levels.values()))
+    return levels
+
+
+def _draw_visual(slide, visual, box, assets=None):
+    """Draw within an inch-based body box, preserving inherited brand artwork."""
+    if not visual:
+        return
+    assets = assets or {}
+    x, y, w, h = box
+    if not all(math.isfinite(value) for value in box) or w < 3 or h < 1.4:
+        raise ValueError("模板正文区域不足以容纳图示，请使用较大的内容页版式")
+    # A neutral figure surface keeps source images, labels and arrows legible
+    # even when the surrounding user template has a dark slide background.
+    surface = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, Inches(x), Inches(y), Inches(w), Inches(h))
+    surface.name = "Visual Canvas"
+    surface.fill.solid()
+    surface.fill.fore_color.rgb = RGBColor.from_string("FFFFFF")
+    surface.line.color.rgb = RGBColor.from_string("FFFFFF")
+    surface.line.width = Pt(0)
+    if visual.get("title"):
+        _textbox(slide, visual["title"], (x, y, w, .32), size=14, bold=True, color="266CBD")
+        y, h = y + .4, h - .4
+    if visual.get("caption"):
+        caption_height = max(.3, len(_lines(visual["caption"], w - .12, 11.5)) * 11.5 * 1.19 / 72 + .08)
+        _textbox(slide, visual["caption"], (x, y + h - caption_height, w, caption_height), size=11.5, color="5A6270")
+        h -= caption_height + .07
+    if h < .8:
+        raise ValueError("图示标题或说明占用过多空间，请精简说明或拆分页，完整内容保留在 Notes")
+    kind = visual["kind"]
+    if kind == "image":
+        from PIL import Image
+        path = asset_path(visual, assets)
+        with Image.open(path) as image:
+            iw, ih = image.size
+        ratio = min(w / iw, h / ih)
+        picture = slide.shapes.add_picture(str(path), Inches(x + (w - iw * ratio) / 2), Inches(y + (h - ih * ratio) / 2), Inches(iw * ratio), Inches(ih * ratio))
+        picture.name = "Source Image " + visual["asset_id"]
+        return
+    if kind == "comparison":
+        gap = .45
+        cw = (w - gap) / 2
+        for index, column in enumerate(visual["columns"]):
+            left = x + index * (cw + gap)
+            _textbox(slide, column["title"], (left, y, cw, .45), size=17, bold=True, color="266CBD")
+            row_height = (h - .65) / len(column["items"])
+            for row, text in enumerate(column["items"]):
+                _textbox(slide, text, (left, y + .62 + row * row_height, cw, row_height - .07), size=14)
+        return
+    nodes, edges = visual["nodes"], visual["edges"]
+    if kind == "sequence":
+        step = w / len(nodes)
+        participant_width = min(step * .86, 2.1)
+        header_height = .53
+        for node in nodes:
+            header_height = max(header_height, _node_height(node, participant_width))
+        message_top = header_height + .13
+        spacing = (h - message_top) / len(edges)
+        if spacing < .205:
+            raise ValueError("交互顺序图过密，请拆分消息或精简参与者角色说明，完整解释保留在 Notes")
+        centers = {}
+        for index, node in enumerate(nodes):
+            cx = x + step * (index + .5)
+            centers[node["id"]] = cx
+            _node(slide, node, (cx - participant_width / 2, y, participant_width, header_height))
+            life = slide.shapes.add_connector(MSO_CONNECTOR.STRAIGHT, Inches(cx), Inches(y + header_height + .03), Inches(cx), Inches(y + h))
+            life.name = "Visual Lifeline " + node["id"]
+            life.line.color.rgb = RGBColor.from_string("B1BFCD")
+            life.line.width = Pt(.9)
+        for index, edge in enumerate(edges):
+            height = y + message_top + spacing * (index + .8)
+            source, target = centers[edge["from"]], centers[edge["to"]]
+            left, right = sorted((source, target))
+            _arrow(slide, (source, height), (target, height), edge["label"],
+                   (left + .02, height - .30, right - left - .04, .30))
+        return
+    ordered_chain = len(edges) == len(nodes) - 1 and all(
+        edge["from"] == nodes[i]["id"] and edge["to"] == nodes[i + 1]["id"] for i, edge in enumerate(edges))
+    topology = _architecture_levels(visual)
+    snake = kind == "flow" and (ordered_chain or max(topology.values()) >= 4)
+    flow_rows, flow_row_index = 1, {}
+    if snake:
+        rows = 1 if len(nodes) <= 4 else 2
+        flow_rows = rows
+        columns = math.ceil(len(nodes) / rows)
+        levels = {node["id"]: (index % columns if index < columns else columns - 1 - index % columns)
+                  for index, node in enumerate(nodes)}
+        flow_row_index = {node["id"]: index // columns for index, node in enumerate(nodes)}
+        groups = {level: [] for level in range(columns)}
+        for node in nodes:
+            groups[levels[node["id"]]].append(node)
+    else:
+        levels = topology
+        groups = {level: [] for level in sorted(set(levels.values()))}
+        for node in nodes:
+            groups[levels[node["id"]]].append(node)
+        columns = len(groups)
+    has_details = any(node.get("detail") for node in nodes)
+    return_edges = [] if snake else [i for i, edge in enumerate(edges)
+                                    if levels[edge['from']] > levels[edge['to']] + 1]
+    return_slots = {number: slot for slot, number in enumerate(return_edges)}
+    if return_edges:
+        # A multi-column return must bypass intermediate nodes and their labels.
+        # Reserve its lane before sizing the forward graph, preserving all text.
+        h -= .5 * len(return_edges)
+        if h < .8:
+            raise ValueError('图示返回路径过密，请分组或拆页，完整事实保留在 Notes')
+    gap = min(1.0 if has_details else 1.25, w / max(1, columns) * .45)
+    pair_counts = {}
+    for edge in edges:
+        pair = frozenset((edge["from"], edge["to"]))
+        pair_counts[pair] = pair_counts.get(pair, 0) + 1
+    if columns == 2 and any(count > 1 for count in pair_counts.values()):
+        # Parallel messages need a text corridor, rather than two oversized
+        # nodes separated by a fixed narrow gap. Keep labels and facts intact.
+        label_units = max(sum(1 if unicodedata.east_asian_width(char) in "WF" else .62
+                              for char in edge["label"]) for edge in edges)
+        gap = max(gap, min(w - 2 * 1.25, label_units * 10 / 72 + .65))
+    node_width = (w - gap * (columns - 1)) / columns
+    boxes = {}
+    row_gutter = .66 if flow_rows == 2 else 0
+    flow_slot_height = (h - row_gutter) / 2 if flow_rows == 2 else h
+    for column, group in enumerate(groups.values()):
+        row_step = flow_slot_height if flow_rows == 2 else h / len(group)
+        for row, node in enumerate(group):
+            node_height = min(max(.68, _node_height(node, node_width)), row_step - (.06 if has_details else .17))
+            if flow_rows == 2:
+                node_top = y + flow_row_index[node["id"]] * (flow_slot_height + row_gutter) + (row_step - node_height) / 2
+            else:
+                node_top = y + row_step * row + (row_step - node_height) / 2
+            box = (x + column * (node_width + gap), node_top, node_width, node_height)
+            boxes[node["id"]] = box
+            _node(slide, node, box)
+    paired = {(edge["from"], edge["to"]) for edge in edges}
+    corridors = {}
+    for number, edge in enumerate(edges):
+        a, b = boxes[edge["from"]], boxes[edge["to"]]
+        if abs(a[0] - b[0]) < .1:
+            continue
+        key = tuple(sorted((round(a[0], 4), round(b[0], 4))))
+        corridors.setdefault(key, []).append(number)
+    routes = {}
+    for numbers in corridors.values():
+        parallel = len({frozenset((edges[i]["from"], edges[i]["to"])) for i in numbers}) == 1
+        if len(numbers) < 3 and not (parallel and len(numbers) == 2):
+            continue
+        numbers.sort(key=lambda i: ((boxes[edges[i]["from"]][1] + boxes[edges[i]["to"]][1]) / 2,
+                                   boxes[edges[i]["from"]][0] > boxes[edges[i]["to"]][0]))
+        for slot, number in enumerate(numbers):
+            routes[number] = (y + h / len(numbers) * (slot + .9), slot)
+    for number, edge in enumerate(edges):
+        ax, ay, aw, ah = boxes[edge["from"]]
+        bx, by, bw, bh = boxes[edge["to"]]
+        if number in return_slots:
+            start, end = (ax + aw / 2, ay + ah), (bx + bw / 2, by + bh)
+            lane = y + h + .4 + return_slots[number] * .5
+            _poly_arrow(slide, [start, (start[0], lane), (end[0], lane), end], '16826F')
+            left, right = sorted((start[0], end[0]))
+            label = _textbox(slide, edge['label'], (left + .1, lane - .28, right - left - .2, .25),
+                             size=10, color='16826F', center=True, vertical_margin=.015, line_height_factor=1.1)
+            label.name = 'Visual Edge Label'
+            continue
+        offset = -.11 if (edge["to"], edge["from"]) in paired else 0
+        if abs(ax - bx) < .1:
+            start, end = ((ax + aw / 2, ay + ah), (bx + bw / 2, by)) if by > ay else ((ax + aw / 2, ay), (bx + bw / 2, by + bh))
+            label_width = max(.85, aw / 2 - .12)
+            label_height = max(.3, len(_lines(edge["label"], label_width - .12, 10)) * 10 * 1.19 / 72 + .075)
+            _arrow(slide, start, end, edge["label"],
+                   (start[0] + .07, (start[1] + end[1]) / 2 - label_height / 2, label_width, label_height), label_size=10)
+            continue
+        elif bx > ax:
+            start, end = (ax + aw, ay + ah / 2 + offset), (bx, by + bh / 2 + offset)
+        else:
+            start, end = (ax, ay + ah / 2 - offset), (bx + bw, by + bh / 2 - offset)
+        if flow_rows == 2 and abs(ax - bx) > (node_width + gap) * 1.5 and abs(ay - by) > .3:
+            down = by > ay
+            start = (ax + aw / 2, ay + ah if down else ay)
+            end = (bx + bw / 2, by if down else by + bh)
+            lane = y + flow_slot_height + row_gutter / 2
+            _poly_arrow(slide, [start, (start[0], lane), (end[0], lane), end])
+            left, right = sorted((start[0], end[0]))
+            caption = _textbox(slide, edge["label"], (left + .1, lane - .27, right - left - .2, .25), size=10, center=True, vertical_margin=.015, line_height_factor=1.1)
+            caption.name = "Visual Edge Label"
+            continue
+        if number in routes:
+            lane_y, lane_index = routes[number]
+            _routed_arrow(slide, start, end, edge["label"], lane_y, lane_index)
+            continue
+        # Labels use a generous box above the connecting corridor; they never
+        # replace or hide the nodes' content.
+        midpoint = (start[0] + end[0]) / 2
+        label_width = max(.85, gap - .03)
+        label_height = max(.31, len(_lines(edge["label"], label_width - .12, 11.5)) * 11.5 * 1.19 / 72 + .08)
+        outgoing = sum(other["from"] == edge["from"] for other in edges)
+        anchor_y = end[1] if outgoing > 1 else start[1]
+        below = end[1] > start[1] + .08 if outgoing > 1 else start[1] > end[1] + .08
+        if bx < ax:
+            below = True
+        label_y = anchor_y + .04 if below else anchor_y - label_height - .04
+        label_y = max(y, min(y + h - label_height, label_y))
+        _arrow(slide, start, end, edge["label"], (midpoint - label_width / 2, label_y, label_width, label_height))
+
+
+def _text_bounds(shape):
+    """Occupied text block, excluding the text frame's empty vertical padding."""
+    frame = shape.text_frame
+    height = 0
+    width = 0
+    for paragraph in frame.paragraphs:
+        size = paragraph.font.size.pt if paragraph.font.size is not None else 12
+        spacing = paragraph.line_spacing
+        height += spacing.pt if hasattr(spacing, "pt") else size * (spacing or 1.19)
+        units = sum(1 if unicodedata.east_asian_width(char) in "WF" else .62 for char in paragraph.text)
+        width = max(width, Pt(units * size))
+    height = min(Pt(height), shape.height)
+    available_width = shape.width - frame.margin_left - frame.margin_right
+    width = min(width, available_width)
+    left = shape.left + frame.margin_left
+    alignment = frame.paragraphs[0].alignment
+    if alignment == PP_ALIGN.CENTER:
+        left += (available_width - width) / 2
+    elif alignment == PP_ALIGN.RIGHT:
+        left += available_width - width
+    top = shape.top + (shape.height - height) / 2
+    return left, top, left + width, top + height
+
+
+def _rectangles_overlap(a, b):
+    # Ignore sub-point quantization/touching borders; crossing connector paths
+    # are deliberately absent from this check.
+    tolerance = Pt(.7)
+    return min(a[2], b[2]) - max(a[0], b[0]) > tolerance and min(a[3], b[3]) - max(a[1], b[1]) > tolerance
+
+
+def _check_connection_label_collisions(shapes):
+    labels = [shape for shape in shapes if shape.name == "Visual Edge Label" and shape.text.strip()]
+    nodes = [shape for shape in shapes if shape.name.startswith("Visual Node ")]
+    other_text = [shape for shape in shapes if shape.name == "Visual Text" and shape.text.strip()]
+    for index, label in enumerate(labels):
+        bounds = _text_bounds(label)
+        text = label.text.replace("\n", "")
+        for other in labels[index + 1:]:
+            if _rectangles_overlap(bounds, _text_bounds(other)):
+                raise ValueError(f"连接标签发生重叠：‘{text}’与‘{other.text.replace(chr(10), '')}’。"
+                                 "请缩短连接标签，将地址范围等详细说明移到 caption 或节点 detail，并保留全部资料事实。")
+        for node in nodes:
+            node_bounds = (node.left, node.top, node.left + node.width, node.top + node.height)
+            if _rectangles_overlap(bounds, node_bounds):
+                raise ValueError(f"连接标签与节点重叠：‘{text}’。请缩短连接标签或改用更清楚的图示结构，详细说明可移到 caption。")
+        for other in other_text:
+            if _rectangles_overlap(bounds, _text_bounds(other)):
+                raise ValueError(f"连接标签与图示文字重叠：‘{text}’。请缩短连接标签，将完整解释移到 caption 或 Notes。")
+
+
+def draw_visual(slide, visual, box, assets=None):
+    """Construct and validate geometry before a page can be accepted or saved."""
+    if not visual:
+        return
+    first_shape = len(slide.shapes)
+    _draw_visual(slide, visual, box, assets)
+    _check_connection_label_collisions(list(slide.shapes)[first_shape:])
+
+
+def visual_svg(visual, box, assets, project):
+    """Serialize the same deterministic diagram geometry for PPT Master.
+
+    Only supported primitive objects created by draw_visual are translated;
+    no model-supplied XML is parsed or executed. The official canonical checker
+    remains responsible for the completed SVG before native PPTX export.
+    """
+    from html import escape
+    import hashlib
+    import shutil
+    from pptx import Presentation
+    from pptx.enum.shapes import MSO_SHAPE_TYPE
+    deck = Presentation()
+    slide = deck.slides.add_slide(deck.slide_layouts[6])
+    draw_visual(slide, visual, box, assets)
+    x, y, w, h = (v * 96 for v in box)
+    parts = [f'<g id="content-visual" data-pptx-bounds="{x:g} {y:g} {w:g} {h:g}">']
+    for index, shape in enumerate(slide.shapes):
+        sx, sy, sw, sh = (getattr(shape, key) / 9525 for key in ("left", "top", "width", "height"))
+        if shape.shape_type == MSO_SHAPE_TYPE.PICTURE:
+            original = asset_path(visual, assets)
+            digest = hashlib.sha256(original.read_bytes()).hexdigest()[:20]
+            directory = Path(project) / "images"
+            directory.mkdir(exist_ok=True)
+            copied = directory / (digest + original.suffix.lower())
+            if not copied.exists():
+                shutil.copyfile(original, copied)
+            parts.append(f'<image x="{sx:g}" y="{sy:g}" width="{sw:g}" height="{sh:g}" href="../images/{copied.name}"/>')
+        elif shape.shape_type == MSO_SHAPE_TYPE.LINE:
+            xfrm = shape._element.spPr.xfrm
+            x1, x2 = (sx + sw, sx) if xfrm.flipH else (sx, sx + sw)
+            y1, y2 = (sy + sh, sy) if xfrm.flipV else (sy, sy + sh)
+            color = str(shape.line.color.rgb)
+            parts.append(f'<line x1="{x1:g}" y1="{y1:g}" x2="{x2:g}" y2="{y2:g}" stroke="#{color}" stroke-width="2"/>')
+            if shape._element.xpath(".//a:tailEnd"):
+                angle = math.atan2(y2 - y1, x2 - x1)
+                bx, by = x2 - 9 * math.cos(angle), y2 - 9 * math.sin(angle)
+                dx, dy = 4 * math.sin(angle), -4 * math.cos(angle)
+                parts.append(f'<polygon points="{x2:g},{y2:g} {bx + dx:g},{by + dy:g} {bx - dx:g},{by - dy:g}" fill="#{color}"/>')
+        elif shape.shape_type == MSO_SHAPE_TYPE.FREEFORM:
+            path = shape._element.spPr.xpath("./a:custGeom/a:pathLst/a:path")[0]
+            width, height = float(path.get("w", "1")), float(path.get("h", "1"))
+            points = [(sx + float(pt.get("x")) / max(width, 1) * sw,
+                       sy + float(pt.get("y")) / max(height, 1) * sh) for pt in path.xpath(".//a:pt")]
+            color = str(shape.line.color.rgb)
+            data = " ".join(("M" if i == 0 else "L") + f"{px:g},{py:g}" for i, (px, py) in enumerate(points))
+            parts.append(f'<path d="{data}" fill="none" stroke="#{color}" stroke-width="1.6"/>')
+            if shape._element.xpath(".//a:tailEnd") and len(points) >= 2:
+                x1, y1 = points[-2]
+                x2, y2 = points[-1]
+                angle = math.atan2(y2 - y1, x2 - x1)
+                bx, by = x2 - 9 * math.cos(angle), y2 - 9 * math.sin(angle)
+                dx, dy = 4 * math.sin(angle), -4 * math.cos(angle)
+                parts.append(f'<polygon points="{x2:g},{y2:g} {bx + dx:g},{by + dy:g} {bx - dx:g},{by - dy:g}" fill="#{color}"/>')
+        elif shape.shape_type == MSO_SHAPE_TYPE.AUTO_SHAPE:
+            radius = 0 if shape.name == "Visual Canvas" else 10
+            parts.append(f'<rect x="{sx:g}" y="{sy:g}" width="{sw:g}" height="{sh:g}" rx="{radius}" fill="#{shape.fill.fore_color.rgb}" stroke="#{shape.line.color.rgb}" stroke-width="1.8"/>')
+        if not getattr(shape, "has_text_frame", False) or not shape.text.strip():
+            continue
+        paragraphs = shape.text_frame.paragraphs
+        size = paragraphs[0].font.size.pt / .75 if paragraphs[0].font.size else 20
+        color = str(paragraphs[0].font.color.rgb) if paragraphs[0].font.color.type else "2B2F36"
+        centered = paragraphs[0].alignment == PP_ALIGN.CENTER
+        px = sx + sw / 2 if centered else sx + shape.text_frame.margin_left / 9525
+        leading = size * (paragraphs[0].line_spacing or 1.19)
+        py = sy + (sh - len(paragraphs) * leading) / 2 + size
+        weight = "bold" if paragraphs[0].font.bold else "normal"
+        anchor = ' text-anchor="middle"' if centered else ""
+        text = escape(paragraphs[0].text)
+        for paragraph in paragraphs[1:]:
+            text += f'<tspan x="{px:g}" dy="{leading:g}">{escape(paragraph.text)}</tspan>'
+        parts.append(f'<text x="{px:g}" y="{py:g}" font-size="{size:g}" font-weight="{weight}"{anchor} fill="#{color}">{text}</text>')
+    parts.append("</g>")
+    return "\n".join(parts)

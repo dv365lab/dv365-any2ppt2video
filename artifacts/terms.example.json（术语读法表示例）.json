@@ -1,0 +1,10 @@
+{
+  "item_done": "item done",
+  "get_next_item": "get next item",
+  "SystemVerilog": "System Verilog",
+  "xrun": "x run",
+  "Xcelium": "Xcelium",
+  "AWVALID": "A W valid",
+  "WREADY": "W ready",
+  "RRESP": "R resp"
+}

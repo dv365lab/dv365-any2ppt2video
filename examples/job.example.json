@@ -1,0 +1,9 @@
+{
+  "pptx": "sample.pptx",
+  "options": {
+    "render": "powerpoint",
+    "subtitles": true,
+    "tts_workers": 2,
+    "dry_run": true
+  }
+}

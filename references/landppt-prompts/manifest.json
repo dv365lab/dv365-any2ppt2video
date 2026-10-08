@@ -1,0 +1,81 @@
+{
+  "schema_version": 1,
+  "source_root": "F:\\try\\LandPPT\\src\\landppt\\services\\prompts",
+  "imported_on": "2026-10-07",
+  "file_count": 10,
+  "total_bytes": 125195,
+  "excluded": [
+    "__pycache__"
+  ],
+  "files": [
+    {
+      "relative_path": "__init__.py",
+      "sha256": "8bb3d708ae028a4c01f54947535805ff2780db919b2802134cb775900fb58cfd",
+      "bytes": 7366,
+      "source_path": "F:\\try\\LandPPT\\src\\landppt\\services\\prompts\\__init__.py"
+    },
+    {
+      "relative_path": "content_prompts.py",
+      "sha256": "f78d5b64df0e116d97353df73ee13558b310e15f88e23470fd7133fb30c6f874",
+      "bytes": 5438,
+      "source_path": "F:\\try\\LandPPT\\src\\landppt\\services\\prompts\\content_prompts.py"
+    },
+    {
+      "relative_path": "design_prompts.py",
+      "sha256": "d8186b335bb331b968b3e2796fb2d110d05869fda1264af7325ec9effe1fd586",
+      "bytes": 35965,
+      "source_path": "F:\\try\\LandPPT\\src\\landppt\\services\\prompts\\design_prompts.py"
+    },
+    {
+      "relative_path": "outline_prompts.py",
+      "sha256": "b35f39f003fd8cd3a9be5a38201b057ed0103444c172b3c11760df38375c9a6f",
+      "bytes": 16087,
+      "source_path": "F:\\try\\LandPPT\\src\\landppt\\services\\prompts\\outline_prompts.py"
+    },
+    {
+      "relative_path": "prompt_utils.py",
+      "sha256": "6d2e50746a622934effdc3fb77376c1416b05817a6f780dea8a1970c4ad4a94f",
+      "bytes": 1640,
+      "source_path": "F:\\try\\LandPPT\\src\\landppt\\services\\prompts\\prompt_utils.py"
+    },
+    {
+      "relative_path": "repair_prompts.py",
+      "sha256": "6b308db27f1af746d947768a8b76a3cf6af539defb56f5bc5059dcb6fe6013f1",
+      "bytes": 7598,
+      "source_path": "F:\\try\\LandPPT\\src\\landppt\\services\\prompts\\repair_prompts.py"
+    },
+    {
+      "relative_path": "speech_script_prompts.py",
+      "sha256": "c5a5bfadac589267cfd6ebe54a00202d6d93d3710120ff21d302a02df12c3471",
+      "bytes": 19981,
+      "source_path": "F:\\try\\LandPPT\\src\\landppt\\services\\prompts\\speech_script_prompts.py"
+    },
+    {
+      "relative_path": "svg_page_prompts.py",
+      "sha256": "1e61e79f53ff2246fee7f0b9f1d59b38ba583ce93e1a47ee718e2d60df7f849e",
+      "bytes": 6442,
+      "source_path": "F:\\try\\LandPPT\\src\\landppt\\services\\prompts\\svg_page_prompts.py"
+    },
+    {
+      "relative_path": "system_prompts.py",
+      "sha256": "caac29c68869879e5d39ce1723ee12f732ea24b728e7f879a2c0e69853e1940c",
+      "bytes": 6969,
+      "source_path": "F:\\try\\LandPPT\\src\\landppt\\services\\prompts\\system_prompts.py"
+    },
+    {
+      "relative_path": "template_prompts.py",
+      "sha256": "91d697c8422e1570b2b8f30b771e820217238d2622a3ddd267a7288fea647b0d",
+      "bytes": 17709,
+      "source_path": "F:\\try\\LandPPT\\src\\landppt\\services\\prompts\\template_prompts.py"
+    }
+  ],
+  "missing_source_resources": [
+    {
+      "relative_path": "prompts.md",
+      "status": "absent_at_import",
+      "referenced_by": "system_prompts.py:103",
+      "behavior": "load_prompts_md_system_prompt falls back to get_default_ppt_system_prompt; no replacement file was invented."
+    }
+  ],
+  "runtime_policy": "Reference snapshot only. Do not import or execute these LandPPT modules; local stage guidance adapts selected semantics to the project JSON schemas and native renderer."
+}

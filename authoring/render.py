@@ -1,0 +1,466 @@
+"""Materialized slide data -> editable PPTX with mandatory speaker Notes.
+
+Native templates retain their Master/Layout and source artwork. Built-in
+presets can use PPT Master's canonical SVG checker and native exporter. No
+model-produced code, HTML, macros, or shell strings are executed.
+"""
+from __future__ import annotations
+
+from copy import deepcopy
+from dataclasses import dataclass
+from html import escape
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+import unicodedata
+
+from pptx import Presentation
+from pptx.dml.color import RGBColor
+from pptx.enum.shapes import PP_PLACEHOLDER
+from pptx.oxml.xmlchemy import OxmlElement
+from pptx.util import Inches, Pt
+
+from .templates import (BUILTIN_TEMPLATES, content_shapes, inspect_template,
+                        is_xhs_template, open_template, select_exemplar)
+from .visuals import draw_visual, validate_visual
+
+
+def _normalize(slides, assets=None):
+    if isinstance(slides, dict):
+        slides = slides.get("slides", [])
+    result = []
+    section_number = 0
+    for index, item in enumerate(slides, 1):
+        if not isinstance(item, dict):
+            raise ValueError(f"第 {index} 页必须是对象")
+        title = str(item.get("title", "")).strip()
+        notes = str(item.get("notes", "")).strip()
+        if not title or not notes:
+            raise ValueError(f"第 {index} 页必须有标题和详细 Notes 备注")
+        bullets = item.get("bullets", [])
+        if not isinstance(bullets, list) or not all(isinstance(v, str) for v in bullets):
+            raise ValueError(f"第 {index} 页 bullets 必须是文本数组")
+        role = item.get("layout", "content")
+        if role not in {"cover", "content", "two_column", "section", "closing"}:
+            raise ValueError(f"第 {index} 页不支持的版式: {role}")
+        columns = item.get("columns") or []
+        if role == "two_column" and (len(columns) != 2 or not all(
+                isinstance(c, dict) and isinstance(c.get("bullets"), list)
+                and all(isinstance(v, str) for v in c["bullets"]) for c in columns)):
+            raise ValueError(f"第 {index} 页双栏版式必须提供两栏 title / bullets")
+        if role == "two_column" and (bullets or str(item.get("subtitle") or "").strip()):
+            raise ValueError(f"第 {index} 页双栏版式请把正文放入 columns，顶层 bullets 和 subtitle 应为空，避免遗漏内容")
+        refs = item.get("source_refs") or []
+        if not isinstance(refs, list) or not all(isinstance(v, str) for v in refs):
+            raise ValueError(f"第 {index} 页 source_refs 必须是文本数组")
+        visual = validate_visual(item.get("visual"), assets)
+        if visual and role != "content":
+            raise ValueError(f"第 {index} 页图示应使用 content 版式")
+        if visual and (len(bullets) > 2 or any(len(b) > 40 for b in bullets)):
+            raise ValueError(f"第 {index} 页图示页正文最多两条，每条最多 40 字，详细解释保留在 Notes")
+        if role == "section":
+            section_number += 1
+        result.append(dict(item, title=title, notes=notes, bullets=bullets, layout=role,
+                           subtitle=str(item.get("subtitle") or ""), columns=columns, source_refs=refs,
+                           visual=visual, section_number=section_number))
+    if not result:
+        raise ValueError("至少需要一页内容")
+    return result
+
+
+def _notes(item):
+    # Hash-prefixed provenance is visible for review but ignored by ppt2video TTS.
+    refs = list(dict.fromkeys(item["source_refs"] + (item["visual"]["source_refs"] if item.get("visual") else [])))
+    return item["notes"] + "".join("\n# 来源：" + ref.replace("\n", " ") for ref in refs)
+
+
+def _mark_title(shape):
+    shape.name = "Authoring Semantic Title"
+
+
+def _units(text):
+    return sum(1.0 if unicodedata.east_asian_width(c) in "WF" else 0.56 for c in text)
+
+
+def _wrap(text, width, size):
+    """Conservative Unicode-aware wrapping; never deletes or truncates copy."""
+    maximum = width / size
+    rows = []
+    for paragraph in str(text).split("\n"):
+        line = ""
+        for token in re.findall(r"[A-Za-z0-9_./:+-]+|[^A-Za-z0-9_./:+-]", paragraph):
+            if line and _units(line + token) > maximum:
+                rows.append(line.rstrip())
+                line = ""
+            if _units(token) > maximum:
+                for char in token:
+                    if line and _units(line + char) > maximum:
+                        rows.append(line)
+                        line = ""
+                    line += char
+            else:
+                line += token
+        rows.append(line.rstrip())
+    return rows
+
+
+def _font_size(shape, default=18):
+    for paragraph in shape.text_frame.paragraphs:
+        for run in paragraph.runs:
+            if run.font.size:
+                return run.font.size.pt
+        if paragraph.font.size:
+            return paragraph.font.size.pt
+    return default
+
+
+def _set_text(shape, paragraphs, *, label, size=None):
+    """Replace copy while retaining native paragraph/run styling and bounds."""
+    if isinstance(paragraphs, str):
+        paragraphs = paragraphs.split("\n")
+    paragraphs = paragraphs or [""]
+    frame = shape.text_frame
+    font_size = float(size or _font_size(shape))
+    width = (shape.width - frame.margin_left - frame.margin_right) / 12700
+    height = (shape.height - frame.margin_top - frame.margin_bottom) / 12700
+    paragraph_style = frame.paragraphs[0]
+    spacing = paragraph_style.line_spacing
+    line_height = spacing.pt if hasattr(spacing, "pt") else (font_size * spacing if spacing else font_size * 1.26)
+    before = paragraph_style.space_before.pt if paragraph_style.space_before is not None else 0
+    after = paragraph_style.space_after.pt if paragraph_style.space_after is not None else font_size * .28
+    original = deepcopy(frame.paragraphs[0]._p)
+    rpr = original.find("{http://schemas.openxmlformats.org/drawingml/2006/main}r/{http://schemas.openxmlformats.org/drawingml/2006/main}rPr")
+    properties = original.find("{http://schemas.openxmlformats.org/drawingml/2006/main}pPr")
+    indent = max(0, int(properties.get("marL", "0")) / 12700) if properties is not None else 0
+    required = sum(max(1, len(_wrap(p, max(width - indent, 1), font_size))) * line_height + before for p in paragraphs)
+    required += max(0, len(paragraphs) - 1) * after
+    if any(paragraphs) and required > height + font_size * .15:
+        raise ValueError(f"{label} 内容放不下模板文本框，请缩短页面文字或拆分页面（讲解细节可保留在 Notes）")
+    for child in list(frame._txBody):
+        if child.tag.endswith("}p"):
+            frame._txBody.remove(child)
+    for value in paragraphs:
+        paragraph = deepcopy(original)
+        kept_properties = False
+        for child in list(paragraph):
+            if child.tag.endswith("}pPr") and not kept_properties:
+                kept_properties = True
+            else:
+                paragraph.remove(child)
+        run = OxmlElement("a:r")
+        if rpr is not None:
+            run.append(deepcopy(rpr))
+        if size is not None:
+            props = run.find("{http://schemas.openxmlformats.org/drawingml/2006/main}rPr")
+            if props is None:
+                props = OxmlElement("a:rPr")
+                run.insert(0, props)
+            props.set("sz", str(round(font_size * 100)))
+        text = OxmlElement("a:t")
+        text.text = value
+        run.append(text)
+        paragraph.append(run)
+        frame._txBody.append(paragraph)
+
+
+def _clone_slide(deck, source):
+    target = deck.slides.add_slide(source.slide_layout)
+    for shape in list(target.shapes):
+        target.shapes._spTree.remove(shape._element)
+    rel_ids = {}
+    for relationship in source.part.rels.values():
+        if relationship.reltype.endswith(("/slideLayout", "/notesSlide")):
+            continue
+        rid = target.part.rels.get_or_add_ext_rel(relationship.reltype, relationship.target_ref) if relationship.is_external else target.part.rels.get_or_add(relationship.reltype, relationship.target_part)
+        rel_ids[relationship.rId] = rid
+    ns = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}"
+    for source_shape in source.shapes:
+        element = deepcopy(source_shape._element)
+        for node in element.iter():
+            for name, value in list(node.attrib.items()):
+                if name.startswith(ns) and value in rel_ids:
+                    node.set(name, rel_ids[value])
+        target.shapes._spTree.insert_element_before(element, "p:extLst")
+    # Preserve source slide background; inherited artwork remains untouched.
+    background = source._element.cSld.find("{http://schemas.openxmlformats.org/presentationml/2006/main}bg")
+    if background is not None:
+        target._element.cSld.insert(0, deepcopy(background))
+    return target
+
+
+def _fill_xhs(slide, item, index):
+    shapes = content_shapes(slide)
+    role = item["layout"]
+    if role == "two_column":
+        by_id = {shape.shape_id: shape for shape in slide.shapes}
+        _set_text(by_id[2], item["title"], label=f"第 {index} 页标题")
+        _mark_title(by_id[2])
+        for column, title_id, body_id in zip(item["columns"], (4, 10), (8, 14)):
+            _set_text(by_id[title_id], str(column.get("title", "")), label=f"第 {index} 页分栏标题")
+            body = by_id[body_id]
+            body.top = Inches(2.05)
+            body.height = Inches(2.35)
+            _set_text(body, column["bullets"], label=f"第 {index} 页分栏正文")
+        # Template examples contain code panels; keep outer comparison panels,
+        # but remove the code-only decoration and stale code text as one unit.
+        for shape_id in (5, 6, 7, 11, 12, 13):
+            slide.shapes._spTree.remove(by_id[shape_id]._element)
+    elif role == "section":
+        shapes[0].top, shapes[0].width, shapes[0].height = Inches(1.38), Inches(4), Inches(.42)
+        _set_text(shapes[0], f"章节 {item['section_number']:02d}", label=f"第 {index} 页章节号", size=18)
+        shapes[1].top, shapes[1].width, shapes[1].height = Inches(2.02), Inches(8.7), Inches(1.4)
+        _set_text(shapes[1], item["title"], label=f"第 {index} 页标题", size=34)
+        _mark_title(shapes[1])
+        line = " · ".join(([item["subtitle"]] if item["subtitle"] else []) + item["bullets"])
+        _set_text(shapes[2], line, label=f"第 {index} 页副标题")
+    else:
+        _set_text(shapes[0], item["title"], label=f"第 {index} 页标题")
+        _mark_title(shapes[0])
+        _set_text(shapes[1], item["subtitle"], label=f"第 {index} 页副标题")
+        body = item["bullets"] if role == "content" else " · ".join(item["bullets"])
+        if item.get("visual"):
+            shapes[2].top, shapes[2].height = Inches(4.5), Inches(.55)
+            shapes[2].text_frame.margin_top = shapes[2].text_frame.margin_bottom = 0
+            paragraph = shapes[2].text_frame.paragraphs[0]
+            paragraph.line_spacing, paragraph.space_after = Pt(16), Pt(3)
+            _set_text(shapes[2], body, label=f"第 {index} 页正文", size=12)
+        else:
+            _set_text(shapes[2], body, label=f"第 {index} 页正文")
+    for shape in slide.placeholders:
+        if shape.placeholder_format.type == PP_PLACEHOLDER.SLIDE_NUMBER:
+            # Keep the native field and let PowerPoint render actual slide order.
+            for node in shape._element.iter():
+                if node.tag.endswith("}t"):
+                    node.text = str(index)
+
+
+def _fill_placeholders(slide, item, index):
+    if item["layout"] == "two_column":
+        raise ValueError("当前模板没有双栏占位符，请使用 content 版式或 XHS-v5 模板")
+    title_types = {PP_PLACEHOLDER.TITLE, PP_PLACEHOLDER.CENTER_TITLE}
+    body_types = {PP_PLACEHOLDER.BODY, PP_PLACEHOLDER.OBJECT, PP_PLACEHOLDER.SUBTITLE}
+    for shape in slide.placeholders:
+        kind = shape.placeholder_format.type
+        if kind in title_types:
+            _set_text(shape, item["title"], label=f"第 {index} 页标题")
+            _mark_title(shape)
+        elif kind in body_types:
+            content = ([item["subtitle"]] if item["subtitle"] else []) + item["bullets"]
+            _set_text(shape, content, label=f"第 {index} 页正文")
+
+
+def _build_template(slides, template, assets=None):
+    inspect_template(template)
+    deck = open_template(template)
+    xhs = is_xhs_template(deck)
+    # Resolve all source prototypes before appending or deleting output slides.
+    prototypes = {role: select_exemplar(deck, role) for role in {item["layout"] for item in slides}}
+    source_ids = list(deck.slides._sldIdLst)
+    for index, item in enumerate(slides, 1):
+        page = _clone_slide(deck, prototypes[item["layout"]])
+        (_fill_xhs if xhs else _fill_placeholders)(page, item, index)
+        if item.get("visual"):
+            if xhs:
+                box = (.55, 1.72, 8.9, 2.65) if item["subtitle"] else (.55, 1.28, 8.9, 3.09)
+            else:
+                body = next(s for s in page.placeholders if s.placeholder_format.type in {PP_PLACEHOLDER.BODY, PP_PLACEHOLDER.OBJECT, PP_PLACEHOLDER.SUBTITLE})
+                x, y, w, h = (getattr(body, prop) / 914400 for prop in ("left", "top", "width", "height"))
+                box = (x, y, w, h - .7)
+                body.top, body.height = Inches(y + h - .6), Inches(.6)
+                body.text_frame.paragraphs[0].line_spacing = Pt(16)
+                body.text_frame.paragraphs[0].space_after = Pt(3)
+                _set_text(body, item["bullets"], label=f"第 {index} 页正文", size=12)
+            draw_visual(page, item["visual"], box, assets)
+        page.notes_slide.notes_text_frame.text = _notes(item)
+    for slide_id in source_ids:
+        deck.part.drop_rel(slide_id.rId)
+        deck.slides._sldIdLst.remove(slide_id)
+    return deck
+
+
+def _render_template(slides, output, template, assets=None):
+    _build_template(slides, template, assets).save(output)
+
+
+@dataclass
+class TextBlock:
+    text: str
+    x: float
+    y: float
+    width: float
+    height: float
+    size: float
+    color: str
+    bold: bool = False
+
+
+def _blocks(item, index, theme):
+    foreground, accent, muted = ("F7F9FC", "70D8DF", "C1CBD8") if theme == "dark" else ("202936", "146B82", "4E5968")
+    cover = item["layout"] in {"cover", "section", "closing"}
+    blocks = [TextBlock(item["title"], 80, 205 if cover else 60, 1120, 160 if cover else 105,
+                        58 if cover else 42, foreground, True)]
+    if item["subtitle"]:
+        blocks.append(TextBlock(item["subtitle"], 80, 395 if cover else 170, 1120, 66, 28, accent))
+    if item.get("visual"):
+        for j, bullet in enumerate(item["bullets"]):
+            blocks.append(TextBlock(bullet, 80, 593 + j * 35, 1120, 34, 23, muted))
+    elif item["layout"] == "two_column":
+        for offset, column in enumerate(item["columns"]):
+            x = 80 + offset * 600
+            blocks.append(TextBlock(str(column.get("title", "")), x, 240, 520, 62, 30, accent, True))
+            for j, bullet in enumerate(column["bullets"]):
+                blocks.append(TextBlock(bullet, x, 320 + j * 98, 510, 85, 28, muted))
+    else:
+        for j, bullet in enumerate(item["bullets"]):
+            if cover:
+                blocks.append(TextBlock(bullet, 80, 490 + j * 45, 1100, 44, 24, muted))
+            else:
+                blocks.append(TextBlock(f"{j + 1:02d}  {bullet}", 80, 255 + j * 78, 1120, 70, 28, muted))
+    blocks.append(TextBlock(f"{index:02d}", 1160, 668, 55, 26, 16, muted))
+    for block in blocks:
+        lines = _wrap(block.text, block.width, block.size)
+        if len(lines) * block.size * 1.25 > block.height + .01 or block.y + block.height > 705:
+            raise ValueError(f"第 {index} 页内容过长，请拆分页面或将详细说明移到 Notes：{block.text[:25]}")
+    return blocks
+
+
+def build_svg_project(slides, build, template=None, assets=None):
+    slides = _normalize(slides, assets or {})
+    theme = str(template or "clean")
+    if theme not in BUILTIN_TEMPLATES:
+        raise ValueError("SVG 导出仅接受内置 clean / dark 模板；PPTX/POTX 使用原生模板路线")
+    build = Path(build).resolve()
+    svg_dir, notes_dir = build / "svg_output", build / "notes"
+    if svg_dir.exists() and any(svg_dir.iterdir()):
+        raise ValueError(f"SVG 生成目录必须为空，防止旧页面混入：{svg_dir}")
+    svg_dir.mkdir(parents=True, exist_ok=True)
+    notes_dir.mkdir(parents=True, exist_ok=True)
+    language = "zh-CN" if re.search(r"[\u3400-\u9fff]", slides[0]["title"] + slides[0]["notes"]) else "en-US"
+    for index, item in enumerate(slides, 1):
+        blocks = _blocks(item, index, theme)
+        role = "ending" if item["layout"] == "closing" else ("content" if item["layout"] == "two_column" else item["layout"])
+        background = "17212F" if theme == "dark" else "FFFFFF"
+        parts = [f'<svg xmlns="http://www.w3.org/2000/svg" lang="{language}" viewBox="0 0 1280 720" data-pptx-page-role="{role}" font-family="Microsoft YaHei">',
+                 f'<rect id="page-background" data-pptx-role="background" x="0" y="0" width="1280" height="720" fill="#{background}"/>']
+        for number, block in enumerate(blocks):
+            parts.append(f'<g id="text-{number}" data-pptx-bounds="{block.x} {block.y} {block.width} {block.height}">')
+            lines = _wrap(block.text, block.width, block.size)
+            spans = escape(lines[0]) if lines else ""
+            for line in lines[1:]:
+                spans += f'<tspan x="{block.x}" dy="{block.size * 1.25}">{escape(line)}</tspan>'
+            parts.append(f'<text x="{block.x}" y="{block.y + block.size}" font-size="{block.size}" font-weight="{"bold" if block.bold else "normal"}" fill="#{block.color}">{spans}</text></g>')
+        if item.get("visual"):
+            from .visuals import visual_svg
+            parts.append(visual_svg(item["visual"], (80 / 96, 245 / 96, 1120 / 96, 330 / 96), assets or {}, build))
+        parts.append("</svg>")
+        stem = f"{index:03d}_slide"
+        (svg_dir / f"{stem}.svg").write_text("\n".join(parts), encoding="utf-8")
+        (notes_dir / f"{stem}.md").write_text(_notes(item), encoding="utf-8")
+    return build
+
+
+def _build_builtin(slides, theme, assets=None):
+    deck = Presentation()
+    deck.slide_width, deck.slide_height = Inches(13.333333), Inches(7.5)
+    for index, item in enumerate(slides, 1):
+        page = deck.slides.add_slide(deck.slide_layouts[6])
+        page.background.fill.solid()
+        page.background.fill.fore_color.rgb = RGBColor.from_string("17212F" if theme == "dark" else "FFFFFF")
+        for block_index, block in enumerate(_blocks(item, index, theme)):
+            shape = page.shapes.add_textbox(Inches(block.x / 96), Inches(block.y / 96), Inches(block.width / 96), Inches(block.height / 96))
+            if block_index == 0:
+                _mark_title(shape)
+            frame = shape.text_frame
+            frame.margin_left = frame.margin_right = frame.margin_top = frame.margin_bottom = 0
+            frame.word_wrap = False
+            for j, line in enumerate(_wrap(block.text, block.width, block.size)):
+                paragraph = frame.paragraphs[0] if j == 0 else frame.add_paragraph()
+                paragraph.text = line
+                paragraph.font.name = "Microsoft YaHei"
+                paragraph.font.size = Pt(block.size * .75)
+                paragraph.font.bold = block.bold
+                paragraph.font.color.rgb = RGBColor.from_string(block.color)
+                paragraph.line_spacing = 1.25
+        if item.get("visual"):
+            draw_visual(page, item["visual"], (80 / 96, 245 / 96, 1120 / 96, 330 / 96), assets)
+        page.notes_slide.notes_text_frame.text = _notes(item)
+    return deck
+
+
+def _render_builtin(slides, output, theme, assets=None):
+    _build_builtin(slides, theme, assets).save(output)
+
+
+def validate_page_layout(item, template=None, assets=None):
+    """Check one content page before requesting its Notes, without writing files.
+
+    Uses exactly the native template/body/visual construction used at export.
+    The internal note only satisfies the builder contract and is never saved.
+    A failure is a useful retry message for the page-content model call.
+    """
+    candidate = dict(item)
+    if not candidate.get("notes"):
+        candidate["notes"] = "内部布局校验，不保存。"
+    assets = assets or {}
+    slides = _normalize([candidate], assets)
+    if template is not None and str(template) not in BUILTIN_TEMPLATES:
+        _build_template(slides, template, assets)
+    else:
+        _build_builtin(slides, str(template or "clean"), assets)
+
+
+def _master_export(slides, output, template, master_root, build, assets=None):
+    from ppt_master_bridge import export_command
+    script_dir = Path(master_root).resolve() / "skills/ppt-master/scripts"
+    for name in ("attribution_guard.py", "svg_quality_checker.py", "svg_to_pptx.py"):
+        if not (script_dir / name).is_file():
+            raise ValueError(f"PPT Master 目录缺少脚本: {script_dir / name}")
+    env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1", PYTHONIOENCODING="utf-8")
+    subprocess.run([sys.executable, str(script_dir / "attribution_guard.py")], check=True, timeout=60, env=env)
+    project = build_svg_project(slides, build, template, assets)
+    subprocess.run([sys.executable, str(script_dir / "svg_quality_checker.py"), str(project),
+                    "--quick-generate", "--canonical-authoring", "--stage", "final", "--json"],
+                   check=True, timeout=1800, env=env)
+    subprocess.run(export_command(master_root, project, output, quick=True), check=True, timeout=1800, env=env)
+    if not output.is_file():
+        raise RuntimeError("PPT Master 未生成 PPTX")
+
+
+def render_deck(slides, output, *, template=None, master_root=None, build=None, assets=None, document_title=None):
+    """Atomically publish a PPTX. Failed validation leaves any old output intact.
+
+    A supplied PPTX/POTX selects native template filling. A built-in preset plus
+    master_root selects the real PPT Master checker/exporter, with no fallback
+    when its gate fails. Without master_root the built-in native renderer runs.
+    """
+    assets = assets or {}
+    slides = _normalize(slides, assets)
+    document_title = slides[0]["title"] if document_title is None else document_title
+    if not isinstance(document_title, str) or not document_title.strip():
+        raise ValueError("PPT 文档标题必须是非空文本")
+    output = Path(output).expanduser().resolve()
+    if output.suffix.lower() != ".pptx":
+        raise ValueError("输出文件扩展名必须是 .pptx")
+    native_template = template is not None and str(template) not in BUILTIN_TEMPLATES
+    if native_template and Path(template).resolve() == output:
+        raise ValueError("输出不能覆盖原始模板")
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix=".authoring-", dir=output.parent) as tmp:
+        temporary = Path(tmp) / "generated.pptx"
+        if native_template:
+            _render_template(slides, temporary, template, assets)
+        elif master_root:
+            _master_export(slides, temporary, str(template or "clean"), master_root,
+                           Path(build) if build else Path(tmp) / "master-project", assets)
+        else:
+            _render_builtin(slides, temporary, str(template or "clean"), assets)
+        deck = Presentation(temporary)
+        if len(deck.slides) != len(slides) or any(not page.notes_slide.notes_text_frame.text.strip() for page in deck.slides):
+            raise RuntimeError("生成 PPTX 的页数或 Notes 校验失败")
+        deck.core_properties.title = document_title.strip()
+        deck.save(temporary)
+        os.replace(temporary, output)
+    return output

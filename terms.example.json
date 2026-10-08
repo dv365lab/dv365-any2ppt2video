@@ -1,0 +1,13 @@
+{
+  "item_done": "item done",
+  "get_next_item": "get next item",
+  "SystemVerilog": "System Verilog",
+  "xrun": "x run",
+  "Xcelium": "Xcelium",
+  "IOMMU": "I O M M U",
+  "AXI": "A X I",
+  "MMIO": "M M I O",
+  "AWVALID": "A W V A L I D",
+  "WREADY": "W R E A D Y",
+  "RRESP": "R R E S P"
+}
