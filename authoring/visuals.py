@@ -223,11 +223,17 @@ def _poly_arrow(slide, points, color="266CBD"):
     return shape
 
 
-def _routed_arrow(slide, start, end, label, lane_y, lane_index):
+def _routed_arrow(slide, start, end, label, lane_y, lane_index, *, side_corridor=None):
     """Keep dense bidirectional labels on separate, explicitly routed wires."""
-    direction = 1 if end[0] > start[0] else -1
+    direction = 1 if (side_corridor[1] if side_corridor else end[0]) > start[0] else -1
     rail = .07 + lane_index * .025
     left_rail, right_rail = start[0] + direction * rail, end[0] - direction * rail
+    if side_corridor is not None:
+        # Same-column relations must go around the stacked nodes, including
+        # any intermediate node. Share the neighbouring label corridor with
+        # its cross-column relations so their labels cannot occupy one lane.
+        near, far = side_corridor
+        left_rail, right_rail = near + direction * rail, far - direction * rail
     points = [start, (left_rail, start[1]), (left_rail, lane_y),
               (right_rail, lane_y), (right_rail, end[1]), end]
     color = "266CBD" if direction > 0 else "16826F"
@@ -264,7 +270,7 @@ def _architecture_levels(visual):
     return levels
 
 
-def _draw_visual(slide, visual, box, assets=None):
+def _draw_visual(slide, visual, box, assets=None, *, route_branches=False):
     """Draw within an inch-based body box, preserving inherited brand artwork."""
     if not visual:
         return
@@ -358,15 +364,9 @@ def _draw_visual(slide, visual, box, assets=None):
             groups[levels[node["id"]]].append(node)
         columns = len(groups)
     has_details = any(node.get("detail") for node in nodes)
-    return_edges = [] if snake else [i for i, edge in enumerate(edges)
-                                    if levels[edge['from']] > levels[edge['to']] + 1]
-    return_slots = {number: slot for slot, number in enumerate(return_edges)}
-    if return_edges:
-        # A multi-column return must bypass intermediate nodes and their labels.
-        # Reserve its lane before sizing the forward graph, preserving all text.
-        h -= .5 * len(return_edges)
-        if h < .8:
-            raise ValueError('图示返回路径过密，请分组或拆页，完整事实保留在 Notes')
+    bypass_edges = [] if snake else [i for i, edge in enumerate(edges)
+                                    if (abs(levels[edge['from']] - levels[edge['to']]) if route_branches
+                                        else levels[edge['from']] - levels[edge['to']]) > 1]
     gap = min(1.0 if has_details else 1.25, w / max(1, columns) * .45)
     pair_counts = {}
     for edge in edges:
@@ -379,6 +379,20 @@ def _draw_visual(slide, visual, box, assets=None):
                               for char in edge["label"]) for edge in edges)
         gap = max(gap, min(w - 2 * 1.25, label_units * 10 / 72 + .65))
     node_width = (w - gap * (columns - 1)) / columns
+    bypass_routes, reserved_height = {}, 0
+    for slot, number in enumerate(bypass_edges):
+        edge = edges[number]
+        span = abs(levels[edge['from']] - levels[edge['to']])
+        rail = .07 + slot * .025
+        label_width = span * (node_width + gap) - node_width - 2 * rail - .02
+        label_height = max(.25, len(_lines(edge['label'], label_width - .12, 10)) * 11 / 72 + .035)
+        # Any long edge, forward or backward, spans other columns' label
+        # corridors. Give it a measured outside lane before sizing the nodes.
+        bypass_routes[number] = (reserved_height + label_height + .07, label_width, label_height, rail)
+        reserved_height += label_height + .12
+    h -= reserved_height
+    if h < .8:
+        raise ValueError('图示跨列路径过密，请分组或拆页，完整事实保留在 Notes')
     boxes = {}
     row_gutter = .66 if flow_rows == 2 else 0
     flow_slot_height = (h - row_gutter) / 2 if flow_rows == 2 else h
@@ -394,35 +408,70 @@ def _draw_visual(slide, visual, box, assets=None):
             boxes[node["id"]] = box
             _node(slide, node, box)
     paired = {(edge["from"], edge["to"]) for edge in edges}
-    corridors = {}
+    corridors, side_corridors = {}, {}
+    column_positions = sorted({round(box[0], 4) for box in boxes.values()})
     for number, edge in enumerate(edges):
+        if number in bypass_routes:
+            continue
         a, b = boxes[edge["from"]], boxes[edge["to"]]
         if abs(a[0] - b[0]) < .1:
-            continue
-        key = tuple(sorted((round(a[0], 4), round(b[0], 4))))
+            if snake or columns < 2:
+                continue
+            column = column_positions.index(round(a[0], 4))
+            if column < columns - 1:
+                neighbour = column_positions[column + 1]
+                side_corridors[number] = (a[0] + a[2], neighbour)
+            else:
+                neighbour = column_positions[column - 1]
+                side_corridors[number] = (a[0], neighbour + a[2])
+            key = tuple(sorted((round(a[0], 4), neighbour)))
+        else:
+            key = tuple(sorted((round(a[0], 4), round(b[0], 4))))
         corridors.setdefault(key, []).append(number)
     routes = {}
     for numbers in corridors.values():
         parallel = len({frozenset((edges[i]["from"], edges[i]["to"])) for i in numbers}) == 1
-        if len(numbers) < 3 and not (parallel and len(numbers) == 2):
+        branch = route_branches and len(numbers) > 1 and (
+            len({edges[i]["from"] for i in numbers}) < len(numbers)
+            or len({edges[i]["to"] for i in numbers}) < len(numbers))
+        if len(numbers) < 3 and not branch and not (parallel and len(numbers) == 2) and not any(i in side_corridors for i in numbers):
             continue
         numbers.sort(key=lambda i: ((boxes[edges[i]["from"]][1] + boxes[edges[i]["to"]][1]) / 2,
                                    boxes[edges[i]["from"]][0] > boxes[edges[i]["to"]][0]))
         for slot, number in enumerate(numbers):
             routes[number] = (y + h / len(numbers) * (slot + .9), slot)
-    for number, edge in enumerate(edges):
+    cross_row_edges = [number for number, edge in enumerate(edges) if flow_rows == 2
+                       and abs(boxes[edge['from']][0] - boxes[edge['to']][0]) > (node_width + gap) * 1.5
+                       and abs(boxes[edge['from']][1] - boxes[edge['to']][1]) > .3]
+    # Place ordinary labels first so a later cross-row wire can avoid their
+    # actual wrapped text, irrespective of the model's edge ordering.
+    draw_order = [i for i in range(len(edges)) if i not in cross_row_edges] + cross_row_edges
+    for number in draw_order:
+        edge = edges[number]
         ax, ay, aw, ah = boxes[edge["from"]]
         bx, by, bw, bh = boxes[edge["to"]]
-        if number in return_slots:
-            start, end = (ax + aw / 2, ay + ah), (bx + bw / 2, by + bh)
-            lane = y + h + .4 + return_slots[number] * .5
-            _poly_arrow(slide, [start, (start[0], lane), (end[0], lane), end], '16826F')
-            left, right = sorted((start[0], end[0]))
-            label = _textbox(slide, edge['label'], (left + .1, lane - .28, right - left - .2, .25),
-                             size=10, color='16826F', center=True, vertical_margin=.015, line_height_factor=1.1)
+        if number in bypass_routes:
+            lane_offset, label_width, label_height, rail = bypass_routes[number]
+            direction = 1 if bx > ax else -1
+            start = (ax + aw if direction > 0 else ax, ay + ah / 2)
+            end = (bx if direction > 0 else bx + bw, by + bh / 2)
+            source_rail, target_rail = start[0] + direction * rail, end[0] - direction * rail
+            lane = y + h + lane_offset
+            color = '266CBD' if direction > 0 else '16826F'
+            _poly_arrow(slide, [start, (source_rail, start[1]), (source_rail, lane),
+                               (target_rail, lane), (target_rail, end[1]), end], color)
+            left = min(source_rail, target_rail)
+            label = _textbox(slide, edge['label'], (left + .01, lane - label_height - .015, label_width, label_height),
+                             size=10, color=color, center=True, vertical_margin=.015, line_height_factor=1.1)
             label.name = 'Visual Edge Label'
             continue
         offset = -.11 if (edge["to"], edge["from"]) in paired else 0
+        if number in side_corridors:
+            near, far = side_corridors[number]
+            lane_y, lane_index = routes[number]
+            _routed_arrow(slide, (near, ay + ah / 2), (near, by + bh / 2),
+                          edge["label"], lane_y, lane_index, side_corridor=(near, far))
+            continue
         if abs(ax - bx) < .1:
             start, end = ((ax + aw / 2, ay + ah), (bx + bw / 2, by)) if by > ay else ((ax + aw / 2, ay), (bx + bw / 2, by + bh))
             label_width = max(.85, aw / 2 - .12)
@@ -434,13 +483,22 @@ def _draw_visual(slide, visual, box, assets=None):
             start, end = (ax + aw, ay + ah / 2 + offset), (bx, by + bh / 2 + offset)
         else:
             start, end = (ax, ay + ah / 2 - offset), (bx + bw, by + bh / 2 - offset)
-        if flow_rows == 2 and abs(ax - bx) > (node_width + gap) * 1.5 and abs(ay - by) > .3:
+        if number in cross_row_edges:
             down = by > ay
             start = (ax + aw / 2, ay + ah if down else ay)
             end = (bx + bw / 2, by if down else by + bh)
             lane = y + flow_slot_height + row_gutter / 2
-            _poly_arrow(slide, [start, (start[0], lane), (end[0], lane), end])
             left, right = sorted((start[0], end[0]))
+            occupied = sorted((_text_bounds(shape) for shape in slide.shapes
+                               if shape.name == 'Visual Edge Label' and shape.text.strip()), key=lambda b: b[1])
+            for bounds in occupied:
+                lx, ly, rx, ry = (value / 914400 for value in bounds)
+                if left < rx and right > lx and ly - .04 < lane < ry + .04:
+                    lane = ry + .04
+            lower_row_top = min(boxes[key][1] for key, row in flow_row_index.items() if row == 1)
+            if lane > lower_row_top - .04:
+                raise ValueError('图示跨行连线与标签间距不足，请扩大图示区域或拆页，完整事实保留在 Notes')
+            _poly_arrow(slide, [start, (start[0], lane), (end[0], lane), end])
             caption = _textbox(slide, edge["label"], (left + .1, lane - .27, right - left - .2, .25), size=10, center=True, vertical_margin=.015, line_height_factor=1.1)
             caption.name = "Visual Edge Label"
             continue
@@ -459,6 +517,12 @@ def _draw_visual(slide, visual, box, assets=None):
         if bx < ax:
             below = True
         label_y = anchor_y + .04 if below else anchor_y - label_height - .04
+        # Clamping a wrapped label at the canvas boundary can push its last
+        # line onto the arrow. Use the other side when it has enough space.
+        if label_y < y or label_y + label_height > y + h:
+            alternative = anchor_y - label_height - .04 if below else anchor_y + .04
+            if y <= alternative and alternative + label_height <= y + h:
+                label_y = alternative
         label_y = max(y, min(y + h - label_height, label_y))
         _arrow(slide, start, end, edge["label"], (midpoint - label_width / 2, label_y, label_width, label_height))
 
@@ -494,6 +558,10 @@ def _rectangles_overlap(a, b):
     return min(a[2], b[2]) - max(a[0], b[0]) > tolerance and min(a[3], b[3]) - max(a[1], b[1]) > tolerance
 
 
+class _ConnectionLabelCollision(ValueError):
+    """A valid diagram needs another deterministic placement, not new facts."""
+
+
 def _check_connection_label_collisions(shapes):
     labels = [shape for shape in shapes if shape.name == "Visual Edge Label" and shape.text.strip()]
     nodes = [shape for shape in shapes if shape.name.startswith("Visual Node ")]
@@ -503,15 +571,15 @@ def _check_connection_label_collisions(shapes):
         text = label.text.replace("\n", "")
         for other in labels[index + 1:]:
             if _rectangles_overlap(bounds, _text_bounds(other)):
-                raise ValueError(f"连接标签发生重叠：‘{text}’与‘{other.text.replace(chr(10), '')}’。"
+                raise _ConnectionLabelCollision(f"连接标签发生重叠：‘{text}’与‘{other.text.replace(chr(10), '')}’。"
                                  "请缩短连接标签，将地址范围等详细说明移到 caption 或节点 detail，并保留全部资料事实。")
         for node in nodes:
             node_bounds = (node.left, node.top, node.left + node.width, node.top + node.height)
             if _rectangles_overlap(bounds, node_bounds):
-                raise ValueError(f"连接标签与节点重叠：‘{text}’。请缩短连接标签或改用更清楚的图示结构，详细说明可移到 caption。")
+                raise _ConnectionLabelCollision(f"连接标签与节点重叠：‘{text}’。请缩短连接标签或改用更清楚的图示结构，详细说明可移到 caption。")
         for other in other_text:
             if _rectangles_overlap(bounds, _text_bounds(other)):
-                raise ValueError(f"连接标签与图示文字重叠：‘{text}’。请缩短连接标签，将完整解释移到 caption 或 Notes。")
+                raise _ConnectionLabelCollision(f"连接标签与图示文字重叠：‘{text}’。请缩短连接标签，将完整解释移到 caption 或 Notes。")
 
 
 def draw_visual(slide, visual, box, assets=None):
@@ -519,7 +587,18 @@ def draw_visual(slide, visual, box, assets=None):
     if not visual:
         return
     first_shape = len(slide.shapes)
-    _draw_visual(slide, visual, box, assets)
+    try:
+        _draw_visual(slide, visual, box, assets)
+        _check_connection_label_collisions(list(slide.shapes)[first_shape:])
+        return
+    except _ConnectionLabelCollision:
+        if visual['kind'] not in {'flow', 'architecture'}:
+            raise
+    # Preserve already clear layouts. Only a colliding graph needs the extra
+    # space for outside routes; discard its first geometry, never its facts.
+    for shape in list(slide.shapes)[first_shape:]:
+        shape._element.getparent().remove(shape._element)
+    _draw_visual(slide, visual, box, assets, route_branches=True)
     _check_connection_label_collisions(list(slide.shapes)[first_shape:])
 
 

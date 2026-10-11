@@ -62,7 +62,7 @@ PPT Master 的完整 skill 与资源包也已导入。其信息关系、视觉�
 .venv\Scripts\python.exe materials2video.py "资料\课程说明.md" -o outputs\course.pptx --stage avatar --avatar-ref "F:\BaiduSyncdisk\自媒体素材\我的照片.jpg"
 ```
 
-支持 `.txt/.md/.pdf/.docx/.doc/.word/.pptx/.potx`，以及 `.jpg/.jpeg/.png/.bmp/.webp/.gif/.tif/.tiff` 图片，提取来源页码、表格文本、已有 PPT Notes 或图中文字。图片与扫描 PDF 默认本地 OCR，本机已配置英文与简体中文语言包；识别的术语、数字及图中关系需校对。原图保留为 PPT 素材，多页 TIFF 逐页保留，GIF 作为静态资料使用首帧并提示。没有可读文字的图片需补充图注或配套文字说明。位图也可来自 Markdown 本地引用和 Word/PPT/PDF 嵌入图片。旧版 `.doc` 需要本机 Microsoft Word。长资料完整分段摘要；图示关系依据资料生成，不编造照片、周期数或测量值。
+支持 `.txt/.md/.pdf/.docx/.doc/.word/.pptx/.potx`，以及 `.jpg/.jpeg/.png/.bmp/.webp/.gif/.tif/.tiff` 图片，提取来源页码、表格文本、已有 PPT Notes 或图中文字。图片与扫描 PDF 默认本地 OCR，本机已配置英文与简体中文语言包；识别的术语、数字及图中关系需校对。原图保留为 PPT 素材，多页 TIFF 逐页保留，GIF 作为静态资料使用首帧并提示。没有可读文字的图片需补充图注或配套文字说明。位图也可来自 Markdown 本地引用和 Word/PPT/PDF 嵌入图片。旧版 `.doc` 需要本机 Microsoft Word。大纲按“首块结构分析 → 初始大纲 → 逐块更新完整大纲”生成，JSON 修复耗尽后调用备用错误恢复，失败块可断点继续；图示关系依据资料生成，不编造照片、周期数或测量值。
 
 输出 PPTX 留空时，默认生成 `outputs/<大纲标题>.pptx/.mp4`，同名的新任务加 ` (2)`、` (3)` 编号；有效缓存的同一任务继续复用已分配名字。默认资料工作目录为 `outputs/.authoring/jobs/<首份资料名-路径散列>/`，其中 `result.json` 返回真实产物路径。显式 `-o` 保留指定名字；若已有文件不属于本任务，则为 PPT 自动编号，自定义视频路径冲突会报错。`--build` 指定资料工作目录，`--video-build` 指定视频音频和时间轴目录。详细参数、图示来源、缓存和 Python API 见 [docs/AUTHORING.md](docs/AUTHORING.md)。
 

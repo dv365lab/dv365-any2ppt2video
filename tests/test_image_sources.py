@@ -124,10 +124,12 @@ class ImageSourceTests(unittest.TestCase):
         content=[{**page,'subtitle':'','bullets':[] if i==0 else ['请求与数据方向不同'],'columns':[],
                   'visual':{'kind':'image','asset_id':assets[0]['id'],'caption':'输入资料原图','source_refs':[ref]}
                   if i==0 else {'kind':'none','caption':'本页只需文字'}} for i,page in enumerate(pages)]
-        responses=[{'learning_units':units},{'title':'图片输入课程','slides':pages},*content,
+        structure={'title':None,'type':'教程','sections':[], 'key_concepts':[],
+                   'language':'zh-CN','complexity':'中等','key_data':[],'main_conclusions':[]}
+        responses=[structure,{'learning_units':units},{'title':'图片输入课程','slides':pages},*content,
                    {'notes':'输入仍在主机内存中。','source_refs':[ref]},
                    {'notes':'读取时要分别看请求与数据的方向。','source_refs':[ref]}]
-        def generate(client,system,prompt,validator):
+        def generate(client,system,prompt,validator, *, repair_prompt=None):
             return validator(responses.pop(0))
         with patch('authoring.sources._ocr_image',return_value=text), patch('authoring.llm.LLMClient.generate_json',generate):
             result=run_workflow([path],self.root/'image_course.pptx',template='clean',stage='ppt',

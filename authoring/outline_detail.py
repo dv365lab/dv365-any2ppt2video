@@ -1,5 +1,6 @@
 """Teaching-depth contract and source-grounded numbered-step coverage."""
 from collections import Counter
+import json
 import re
 
 OUTLINE_DETAILS = {"detailed", "compact"}
@@ -97,16 +98,27 @@ def validate_unit_coverage(outline, *, required=False):
             raise ValueError('详细教学大纲缺少讲解单元台账，请先识别来源中的独立概念、步骤、案例、错误和定位任务')
         return {'checked': False, 'units': []}
     coverage = {unit['id']: [] for unit in units}
+    errors = []
     for page in outline['slides']:
         if page['slide_type'] != 'content':
             continue
         refs = page.get('learning_unit_ids', [])
-        if len(refs) != 1 or refs[0] not in coverage:
-            raise ValueError(f"详细教学第 {page['index']} 页必须且只可绑定一个独立讲解单元，"
-                             "不能把定义、步骤、错误案例与定位任务打包；请拆页并保留全部单元")
+        if (not isinstance(refs, list) or len(refs) != 1 or
+                not isinstance(refs[0], str) or refs[0] not in coverage):
+            actual = json.dumps(page['learning_unit_ids'], ensure_ascii=False) if 'learning_unit_ids' in page else '缺失'
+            errors.append(f"详细教学第 {page['index']} 页必须且只可绑定一个独立讲解单元；"
+                          f"learning_unit_ids 当前值：{actual}")
+            continue
         coverage[refs[0]].append(page['index'])
-    missing = [unit['title'] for unit in units if not coverage[unit['id']]]
+    missing = [f"{unit['id']}（{unit['title']}）" for unit in units if not coverage[unit['id']]]
     if missing:
-        raise ValueError('详细教学缺少以下讲解单元的独立内容页：' + '；'.join(missing) +
-                         '。请补页，不删除台账；目录、概览和总结不算独立教学覆盖')
+        errors.append('详细教学缺少以下讲解单元的独立内容页：' + '；'.join(missing))
+    if errors:
+        errors.append('learning_unit_ids 必须使用单元素数组，允许的台账 id：' +
+                      json.dumps(list(coverage), ensure_ascii=False) +
+                      '。逐页选择与内容对应的一个 id；多单元内容须拆页。'
+                      '本次自动详细教学允许补充独立内容页并重排连续 index，保留其他有效页面。'
+                      '不能把定义、步骤、错误案例与定位任务打包，不能删除或合并台账；'
+                      '目录、概览和总结不算独立教学覆盖。请一次修复上述全部页面及缺失覆盖。')
+        raise ValueError('\n'.join(errors))
     return {'checked': True, 'units': [{**unit, 'pages': coverage[unit['id']]} for unit in units]}

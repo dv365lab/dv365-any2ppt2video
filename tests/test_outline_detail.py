@@ -1,6 +1,7 @@
 """Deterministic guard against collapsing numbered teaching steps into an overview."""
 import unittest
 import tempfile
+import json
 from pathlib import Path
 
 from authoring.outline_detail import source_steps, validate_step_coverage, validate_unit_coverage
@@ -8,6 +9,7 @@ from materials2video import build_parser, workflow_options
 from desktop_gui import make_command
 from authoring.sources import extract_sources
 from authoring.planning import validate_outline
+from authoring.prompts import outline_prompt
 
 
 class OutlineDetailTests(unittest.TestCase):
@@ -44,6 +46,30 @@ class OutlineDetailTests(unittest.TestCase):
         result=validate_outline({'title':'课程','learning_units':[unit],'slides':[cover,content]}, {'doc:s0001'})
         self.assertEqual(result['slides'][0]['learning_unit_ids'], [])
         self.assertTrue(validate_unit_coverage(result,required=True)['checked'])
+
+    def test_detailed_outline_json_example_includes_a_bound_content_page(self):
+        units = [{'id': 'lane', 'title': 'Lane', 'objective': '理解通道',
+                  'facts': ['一条 Lane 包含发送与接收'], 'source_refs': ['doc:s0001']}]
+        prompt = outline_prompt(self.sources, topic='', audience='', language='zh-CN',
+                                slide_count=None, requirements='', template={}, learning_units=units)
+        example, _ = json.JSONDecoder().raw_decode(prompt.split('必须返回的 JSON 结构：', 1)[1].lstrip())
+        content = [page for page in example['slides'] if page['slide_type'] == 'content']
+        self.assertTrue(content, '详细教学的 JSON 示例必须展示正文页及单元绑定')
+        self.assertEqual(content[0]['learning_unit_ids'], ['lane'])
+        self.assertEqual(example['slides'][0]['learning_unit_ids'], [])
+
+    def test_unit_feedback_reports_all_bad_pages_and_uncovered_units_together(self):
+        units = [{'id': 'lane', 'title': 'Lane 定义'}, {'id': 'link', 'title': 'Link 定义'},
+                 {'id': 'duplex', 'title': '全双工'}]
+        pages = [self.page(3, ['解释 Lane'], 'Lane'),
+                 {**self.page(4, ['解释 Link 与全双工']), 'learning_unit_ids': ['link', 'duplex']},
+                 {**self.page(5, ['继续解释']), 'learning_unit_ids': []}]
+        with self.assertRaises(ValueError) as caught:
+            validate_unit_coverage({'learning_units': units, 'slides': pages}, required=True)
+        message = str(caught.exception)
+        for expected in ('第 3 页', '第 4 页', '第 5 页', 'learning_unit_ids', '缺失',
+                         '["link", "duplex"]', 'Lane 定义', 'Link 定义', '全双工', '只可绑定一个'):
+            self.assertIn(expected, message)
 
     def test_title_only_brief_outline_pages_do_not_need_filler_points(self):
         for role, layout in (('title', 'cover'), ('transition', 'section'), ('thankyou', 'closing')):

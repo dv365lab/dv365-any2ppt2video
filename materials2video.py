@@ -48,7 +48,9 @@ def build_parser():
     parser.add_argument("--language", default="zh-CN")
     parser.add_argument("--outline", help="使用已经校对的大纲 JSON，不再生成大纲")
     parser.add_argument("--force", action="store_true", help="重新生成模型内容与视频音频")
-    parser.add_argument("--max-source-chars", type=int, default=60000, help="模型资料上下文预算；超长资料自动逐段摘要")
+    parser.add_argument("--max-source-chars", type=int, default=60000, help="正文与讲稿的模型资料预算；大纲按块完整读取")
+    parser.add_argument("--analysis-depth", choices=('fast', 'normal', 'deep'), default='normal',
+                        help="大纲分块大小：fast 1500、normal 3000（默认）、deep 4000 字符；长段重叠 200 字符")
     parser.add_argument("--outline-detail", choices=("detailed", "compact"), default="detailed",
                         help="讲解细度：detailed 详细教学（默认）；compact 简洁概览；指定总页数仍优先")
     parser.add_argument("--ocr", action=argparse.BooleanOptionalAction, default=True, help="自动识别图片与无正文的扫描 PDF")
@@ -158,7 +160,8 @@ def workflow_options(args):
                 topic=args.topic, audience=args.audience, requirements=args.requirements, language=args.language,
                 stage=args.stage, work_dir=args.build, outline_file=args.outline, force=args.force, ocr=args.ocr,
                 tessdata=args.tessdata, max_source_chars=args.max_source_chars, video_options=video, avatar_options=avatar,
-                output_dir=args.output_dir, visuals=args.visuals, outline_detail=args.outline_detail)
+                output_dir=args.output_dir, visuals=args.visuals, outline_detail=args.outline_detail,
+                analysis_depth=args.analysis_depth)
 
 
 def main(argv=None):

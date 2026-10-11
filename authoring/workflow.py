@@ -20,6 +20,7 @@ from process_runtime import console_python
 from .llm import LLMClient, LLMConfig, load_landppt_config
 from .planning import Planner, validate_outline, validate_slide, validate_slide_content, validate_template_content, validate_learning_units
 from .prompts import NOTES_PROMPT_VERSION
+from .outline_prompts import OUTLINE_PROMPT_VERSION
 from .outline_detail import OUTLINE_DETAILS, validate_step_coverage, validate_unit_coverage
 from .skill_guidance import skill_signature
 from .render import render_deck, validate_page_layout
@@ -34,6 +35,36 @@ from .settings import load_model_config, DEFAULT_CONFIG_PATH
 def _hash(value) -> str:
     return hashlib.sha256(json.dumps(value, ensure_ascii=False, sort_keys=True,
                                      separators=(',', ':'), default=str).encode('utf-8')).hexdigest()
+
+
+def _migrate_outline_layout_cache(cache, previous, current, generation_key, content_skill):
+    """Preserve verified, identical pages when only constrained conclusion layouts change."""
+    if (not isinstance(previous, dict) or previous == current or
+            {k: v for k, v in previous.items() if k != 'slides'} !=
+            {k: v for k, v in current.items() if k != 'slides'} or
+            len(previous.get('slides', [])) != len(current['slides'])):
+        return 0
+    unchanged = []
+    for old, new in zip(previous['slides'], current['slides']):
+        if old == new:
+            unchanged.append(str(new['index']))
+        elif not (old.get('layout') == 'closing' and new.get('layout') == 'content' and
+                  old.get('slide_type') == new.get('slide_type') == 'conclusion' and
+                  {k: v for k, v in old.items() if k != 'layout'} ==
+                  {k: v for k, v in new.items() if k != 'layout'}):
+            return 0
+    old_slide_key = _hash({'generation': generation_key, 'outline': previous})
+    old_content_key = _hash({'generation': old_slide_key, 'skill': content_skill})
+    new_key = _hash({'generation': _hash({'generation': generation_key, 'outline': current}),
+                     'skill': content_skill})
+    contents = cache.get('contents', {})
+    count = 0
+    if isinstance(contents, dict):
+        for index in unchanged:
+            if contents.get(index) in (old_slide_key, old_content_key):
+                contents[index] = new_key
+                count += 1
+    return count
 
 
 def _file_hash(path: Path) -> str:
@@ -235,7 +266,7 @@ def run_workflow(sources, output=None, *, template, landppt_root=None,
                  language='zh-CN', stage='video', work_dir=None, outline_file=None, force=False,
                  ocr=True, tessdata=None, max_source_chars=60000, video_options=None,
                  avatar_options=None, progress=print, output_dir=None, visuals='auto', model_config=None,
-                 outline_detail='detailed') -> dict:
+                 outline_detail='detailed', analysis_depth='normal') -> dict:
     """Run through the requested stage; a failed page keeps all validated earlier pages.
 
     `output` is an optional explicit PPTX name. Otherwise use the outline title.
@@ -248,6 +279,8 @@ def run_workflow(sources, output=None, *, template, landppt_root=None,
         raise ValueError('visuals 必须为 auto 或 off')
     if outline_detail not in OUTLINE_DETAILS:
         raise ValueError('outline_detail 必须为 detailed 或 compact')
+    if analysis_depth not in ('fast', 'normal', 'deep'):
+        raise ValueError('analysis_depth 必须为 fast、normal 或 deep')
     if slide_count is not None and (type(slide_count) is not int or not 1 <= slide_count <= 100):
         raise ValueError('slide_count 必须在 1–100 之间，或使用 None 按内容自动决定')
     if notes_words is not None and (type(notes_words) is not int or not 60 <= notes_words <= 3000):
@@ -281,7 +314,7 @@ def run_workflow(sources, output=None, *, template, landppt_root=None,
     _protect_directory(work, protected)
     if input_outline is not None and any(_same_file(input_outline, work / name) for name in
                                          ('sources.json', 'job.json', 'result.json', 'cache.json', 'slides.json',
-                                          'outline.md', 'notes_review.md')):
+                                          'outline.md', 'notes_review.md', 'outline_progress.json')):
         raise ValueError('导入的大纲文件不能使用资料工作目录内的其他产物名称；请命名为 outline.json')
     metadata = inspect_template(template)
     if metadata.get('profile') == 'builtin' and master_root:
@@ -375,10 +408,12 @@ def run_workflow(sources, output=None, *, template, landppt_root=None,
     template_digest = _file_hash(Path(template).expanduser().resolve()) if metadata['profile'] != 'builtin' else _hash(metadata)
     parameters = {'slide_count': slide_count, 'notes_words': notes_words, 'topic': topic,
                   'audience': audience, 'requirements': requirements, 'language': language,
-                  'max_source_chars': max_source_chars, 'visuals': visuals, 'outline_detail': outline_detail}
+                  'max_source_chars': max_source_chars, 'visuals': visuals, 'outline_detail': outline_detail,
+                  'analysis_depth': analysis_depth}
     # Old jobs implicitly used detailed mode; preserve their ownership signature.
     identity_parameters = {key: value for key, value in parameters.items()
-                           if key != 'outline_detail' or value != 'detailed'}
+                           if not (key == 'outline_detail' and value == 'detailed')
+                           and not (key == 'analysis_depth' and value == 'normal')}
     # Preserve existing fixed-mode task ownership; speech has its own per-page cache key.
     generation_models = public_configs if notes_words is None else {
         role: public_configs[role] for role in ('outline', 'slide_generation')}
@@ -424,22 +459,38 @@ def run_workflow(sources, output=None, *, template, landppt_root=None,
         emit('讲解细度：' + ('详细教学' if outline_detail == 'detailed' else '简洁概览'))
         skill_signatures = {stage: skill_signature(stage) for stage in ('outline', 'content', 'notes')}
         outline_path = work / 'outline.json'
+        previous_cached_outline = None
         if imported_outline is not None:
             outline = imported_outline
             emit('使用已校验的人工编辑大纲')
         elif (cache.get('outline_key') == generation_key and outline_path.is_file() and
+              cache.get('outline_pipeline_version') == OUTLINE_PROMPT_VERSION and
               cache.get('outline_skill_signature', skill_signatures['outline']) == skill_signatures['outline']):
             try:
-                outline = validate_outline(_read_json(outline_path), source_ids, slide_count, metadata)
+                previous_cached_outline = _read_json(outline_path)
+                outline = validate_outline(previous_cached_outline, source_ids, slide_count, metadata)
                 validate_step_coverage(outline, source_chunks, detail=outline_detail, slide_count=slide_count)
                 validate_unit_coverage(outline, required=outline_detail == 'detailed' and slide_count is None)
                 emit('复用已生成的大纲')
             except (ValueError, OSError, KeyError, TypeError):
                 outline = None
+                previous_cached_outline = None
         else:
             outline = None
         if outline is None:
-            unit_key = _hash({'generation': generation_key, 'skill': skill_signatures['outline']})
+            unit_key = _hash({'generation': generation_key, 'skill': skill_signatures['outline'],
+                             'pipeline': OUTLINE_PROMPT_VERSION, 'analysis_depth': analysis_depth})
+            progress_path = work / 'outline_progress.json'
+            checkpoint = None
+            if not force and progress_path.is_file():
+                try:
+                    saved_progress = _read_json(progress_path)
+                    if isinstance(saved_progress, dict) and saved_progress.get('key') == unit_key:
+                        checkpoint = saved_progress.get('state')
+                except (OSError, ValueError):
+                    pass
+            def save_outline_progress(value):
+                _write_json(progress_path, {'key': unit_key, 'state': value})
             units_path = work / 'learning_units.json'
             learning_units = None
             detailed_auto = outline_detail == 'detailed' and slide_count is None
@@ -455,12 +506,15 @@ def run_workflow(sources, output=None, *, template, landppt_root=None,
                 _write_json(cache_path, cache)
                 emit('讲解单元台账已保存；大纲请求失败后可继续复用')
             planner = Planner(LLMClient(configs['outline']), max_source_chars=max_source_chars, progress=emit,
-                              assets=asset_records, visuals=visuals, content_validator=content_fits)
+                              assets=asset_records, visuals=visuals, content_validator=content_fits,
+                              rejected_dir=work / 'rejected')
             outline = planner.generate_outline(source_chunks, topic=topic, audience=audience,
                                                language=language, slide_count=slide_count,
                                                requirements=requirements, template=metadata, outline_detail=outline_detail,
                                                learning_units=learning_units,
-                                               learning_units_ready=save_learning_units if detailed_auto else None)
+                                               learning_units_ready=save_learning_units if detailed_auto else None,
+                                               analysis_depth=analysis_depth, checkpoint=checkpoint,
+                                               checkpoint_ready=save_outline_progress)
             outline = validate_outline(outline, source_ids, slide_count, metadata)
         emit(f'大纲实际页数：{len(outline["slides"])} 页')
         coverage = ({'checked': False, 'reason': 'explicit_outline', 'steps': []} if imported_outline is not None else
@@ -474,10 +528,15 @@ def run_workflow(sources, output=None, *, template, landppt_root=None,
             emit(f'详细教学校验：{len(outline["learning_units"])} 个讲解单元均有独立教学页面')
         if coverage['checked']:
             emit(f'详细教学校验：{len(coverage["steps"])} 个编号步骤均有独立讲解页')
+        retained = _migrate_outline_layout_cache(cache, previous_cached_outline, outline,
+                                                 generation_key, skill_signatures['content'])
+        if previous_cached_outline is not None and previous_cached_outline != outline:
+            emit(f'已为超出结尾容量的技术结论选择正文版式；保留 {retained} 页未变化的展示内容缓存')
         _write_json(outline_path, outline)
         (work / 'outline.md').write_text(_outline_markdown(outline), encoding='utf-8')
         cache['outline_key'] = generation_key
         cache['outline_skill_signature'] = skill_signatures['outline']
+        cache['outline_pipeline_version'] = OUTLINE_PROMPT_VERSION
         _write_json(cache_path, cache)
         desired = explicit_output or destination / (safe_title(outline['title']) + '.pptx')
         allocation = cache.get('allocation', {})

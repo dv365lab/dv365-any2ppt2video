@@ -946,27 +946,46 @@ def split_cues(text: str, max_len: float, patterns=None) -> list[str]:
 
 
 def align_cues(cues_display: list[str], cues_tts: list[str], words: Optional[list[Word]],
-               seg_duration: float) -> list[list]:
-    """给每条字幕定时间。有逐词时间戳就按词对齐；否则按字数比例分配。返回 [[start, end, text], ...]。"""
+               seg_duration: float, *, spoken_text: Optional[str] = None) -> list[list]:
+    """按实际朗读文本的逐词时间对齐字幕；无法映射时按读法字数比例分配。"""
     result: list[list] = []
     if not cues_display or seg_duration <= 0:
         return result
     if words:
-        tts_text = " ".join(cues_tts)
+        # 字幕切分不再改变朗读文本。忽略排版空白，用连续字符坐标
+        # 对齐完整段落、字幕读法和后端返回的词（含 U V M 等拼读词）。
+        continuous = spoken_text is not None
+        cue_texts = [re.sub(r"\s+", "", text) for text in cues_tts] if continuous else cues_tts
+        tts_text = re.sub(r"\s+", "", spoken_text) if continuous else " ".join(cues_tts)
+        if continuous and "".join(cue_texts) != tts_text:
+            # 跨字幕边界的读法规则可能改写整段，不能套用局部读法的坐标。
+            return align_cues(cues_display, cues_tts, None, seg_duration)
         spans, cursor = [], 0
         for w in words:
-            idx = tts_text.find(w.text, cursor)
+            word_text = re.sub(r"\s+", "", w.text) if continuous else w.text
+            if not word_text:
+                continue
+            idx = tts_text.find(word_text, cursor)
             if idx < 0:
                 continue
-            spans.append((idx, idx + len(w.text), w.start, w.end))
-            cursor = idx + len(w.text)
+            spans.append((idx, idx + len(word_text), w.start, w.end))
+            cursor = idx + len(word_text)
         pos, prev_end = 0, 0.0
-        for cd, ct in zip(cues_display, cues_tts):
+        for cd, ct in zip(cues_display, cue_texts):
             a, b = pos, pos + len(ct)
-            pos = b + 1
+            pos = b if continuous else b + 1
             hit = [s for s in spans if s[0] < b and s[1] > a]
-            if hit:
+            if hit and continuous:
+                # 同一个中文词可能跨越字幕边界，按词内字符位置插值；
+                # 直接复用整个词的 start 会造成重叠并误触发整段等分。
+                start = min(ts + (max(a, left) - left) / (right - left) * (te - ts)
+                            for left, right, ts, te in hit)
+                end = max(ts + (min(b, right) - left) / (right - left) * (te - ts)
+                          for left, right, ts, te in hit)
+            elif hit:
                 start, end = min(s[2] for s in hit), max(s[3] for s in hit)
+            elif continuous:
+                return align_cues(cues_display, cues_tts, None, seg_duration)
             else:
                 start, end = prev_end, prev_end + max(0.4, display_len(cd) * 0.22)
             result.append([start, end, cd])
@@ -981,7 +1000,11 @@ def align_cues(cues_display: list[str], cues_tts: list[str], words: Optional[lis
             result.append([t, t + d, cd])
             t += d
     # 边界异常或短音频时按比例回退，始终保证字幕在片段范围内。
-    if any(c[0] >= seg_duration for c in result) or any(result[i][0] >= result[i + 1][0] for i in range(len(result) - 1)):
+    invalid_bounds = any(c[0] >= seg_duration for c in result) or any(result[i][0] >= result[i + 1][0] for i in range(len(result) - 1))
+    if spoken_text is not None and (invalid_bounds or any(
+            not math.isfinite(c[0]) or not math.isfinite(c[1]) or c[0] < 0 or c[1] <= c[0] for c in result)):
+        return align_cues(cues_display, cues_tts, None, seg_duration)
+    if invalid_bounds:
         result = [[seg_duration * i / len(cues_display), seg_duration * (i + 1) / len(cues_display), text]
                   for i, text in enumerate(cues_display)]
     for i, cue in enumerate(result):
@@ -1081,7 +1104,11 @@ def build_slide_audio(slide: SlideScript, backend: TTSBackend, args, build: Path
         active_patterns = pats() if callable(pats) else pats
         cues_display = split_cues(seg.text, args.sub_max_len, active_patterns)
         cues_tts = [apply_pron(c, active_patterns) for c in cues_display]
-        tts_text = " ".join(pron_ssml(c, active_patterns) for c in cues_display) if isinstance(backend, AzureTTS) else " ".join(cues_tts)
+        # Subtitle width is a visual constraint, never a speech boundary.
+        # Joining wrapped cues inserted spaces inside words (e.g. 一路经 过)
+        # and made both pronunciation and audio cache identity depend on width.
+        spoken_text = apply_pron(seg.text, active_patterns)
+        tts_text = pron_ssml(seg.text, active_patterns) if isinstance(backend, AzureTTS) else spoken_text
         try:
             audio, words, cached = tts_cached(backend, tts_text, cache_dir, args.force)
         except Exception as e:
@@ -1091,7 +1118,7 @@ def build_slide_audio(slide: SlideScript, backend: TTSBackend, args, build: Path
         if words and args.speech_speed != 1.0:
             words = [Word(w.start / args.speech_speed, w.end / args.speech_speed, w.text) for w in words]
         seg_wavs[si], seg_durs[si] = p, dur
-        seg_cues[si] = align_cues(cues_display, cues_tts, words, dur)
+        seg_cues[si] = align_cues(cues_display, cues_tts, words, dur, spoken_text=spoken_text)
         log(f"  第 {slide.index} 页 段 {si}: {dur:5.1f}s {'(缓存)' if cached else ''} {seg.text[:28]!r}")
 
     # 2) 排序列、算每步时长
