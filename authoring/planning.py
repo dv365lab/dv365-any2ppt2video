@@ -315,8 +315,53 @@ def validate_notes(value: Any, minimum: int = 1) -> str:
     return notes
 
 
+def _strings(value: Any):
+    if isinstance(value, str):
+        if value.strip():
+            yield value.strip()
+    elif isinstance(value, dict):
+        for key, item in value.items():
+            if key not in {'id', 'source_refs', 'asset_id', 'kind'}:
+                yield from _strings(item)
+    elif isinstance(value, list):
+        for item in value:
+            yield from _strings(item)
+
+
+def fold_stray_columns(data: Any, layout: str) -> Any:
+    """Top-level columns belong to two_column pages only, so the program owns them elsewhere.
+
+    Models often mirror ``visual.columns`` of a comparison into top-level
+    ``columns``. Asking the model to patch a field whose only legal value is
+    ``[]`` cannot converge, so drop text already on the page and move any new
+    facts into bullets, where normal capacity checks and repair still apply.
+    """
+    if layout == 'two_column' or not isinstance(data, dict) or not data.get('columns'):
+        return data
+    def key(text):
+        return re.sub(r'\s+', '', text).casefold()
+    page = key('\n'.join(_strings([data.get('title'), data.get('subtitle'), data.get('bullets'), data.get('visual')])))
+    moved, columns = [], data['columns']
+    for column in columns if isinstance(columns, list) else [columns]:
+        title = column.get('title') if isinstance(column, dict) else None
+        title = title.strip() if isinstance(title, str) else ''
+        body = list(_strings({k: v for k, v in column.items() if k != 'title'} if isinstance(column, dict) else column))
+        facts = list(dict.fromkeys(text for text in body if key(text) not in page))
+        if facts:
+            moved.append(f"{title}：{'；'.join(facts)}" if title else '；'.join(facts))
+        elif title and not body and key(title) not in page:
+            moved.append(title)
+    bullets = data.get('bullets')
+    folded = {**data, 'columns': []}
+    if moved:
+        folded['bullets'] = (bullets if isinstance(bullets, list) else
+                             [bullets] if isinstance(bullets, str) and bullets.strip() else []) + moved
+    return folded
+
+
 def validate_slide_content(data: dict[str, Any], source_ids: set[str], expected: dict[str, Any],
                            assets=None, template=None) -> dict[str, Any]:
+    data = fold_stray_columns(data, expected["layout"])
     errors, repair_paths = [], set()
     def check(callback, fallback, paths=()):
         try:
@@ -360,9 +405,6 @@ def validate_slide_content(data: dict[str, Any], source_ids: set[str], expected:
                 continue
             clean_columns.append({"title": check(lambda: _text(column.get("title"), "column.title", maximum=60), '', ('columns',)),
                                   "bullets": check(lambda: _texts(column.get("bullets"), "column.bullets", maximum=5, chars=150), [], ('columns',))})
-    elif columns:
-        errors.append("只有 two_column 版式应填写 columns")
-        repair_paths.add('columns')
     if expected["layout"] == "section" and data.get("subtitle"):
         errors.append("section 的 subtitle 必须为空，章节说明只放简短 bullets，避免模板内容互相覆盖")
         repair_paths.add('subtitle')
@@ -380,7 +422,7 @@ def validate_slide_content(data: dict[str, Any], source_ids: set[str], expected:
     if errors:
         # Parent replacements subsume child paths; never patch both separately.
         paths = {path for path in repair_paths if not any(path.startswith(parent + '.') for parent in repair_paths)}
-        raise StructuredOutputError('\n'.join(dict.fromkeys(errors)), paths)
+        raise StructuredOutputError('\n'.join(dict.fromkeys(errors)), paths, repair_base=data)
     return result
 
 
@@ -407,7 +449,10 @@ def _content_repair_context(outline, slide, sources, *, audience, language, temp
         '模板边界：' + json.dumps(template or {}, ensure_ascii=False) + '\n'
         '字符数按完整字符串计算，英文每个字母、数字、空格与标点各计 1 字符。'
         '同时满足单条、总量与模板限制；实际有图示时 bullets 最多两条、每条最多 40 字符，subtitle 最多 26 字符。\n'
-        '保持本页 index、layout、slide_type；two_column 恰好两栏，顶层 bullets=[]、subtitle=""；'
+        + ('comparison 每栏 1–3 条，栏标题最多 16 字符，items 每条硬上限 28 字符；'
+           '修复时尽量控制在 24 字符内预留余量，保留事实、数字、条件和单位，不用截断来凑字数。\n'
+           if slide.get('visual_kind') == 'comparison' else '')
+        + '保持本页 index、layout、slide_type；two_column 恰好两栏，顶层 bullets=[]、subtitle=""；'
         '其余版式 columns=[]，section 的 subtitle=""。封面、目录、过渡和结尾只保留本页职责内的信息。\n'
         + ('visuals=off，不生成 visual，使用文字和原模板。\n' if visuals == 'off' else
            '保持本页已确认的 visual_kind；有图示的页面使用 content 版式。'
@@ -441,8 +486,12 @@ class Planner:
         try:
             return self._checked_content(data, source_ids, expected, template)
         except (ValueError, TypeError) as exc:
-            if isinstance(exc, StructuredOutputError) and repair_context is not None:
-                exc.repair_context = repair_context
+            if isinstance(exc, StructuredOutputError):
+                if repair_context is not None:
+                    exc.repair_context = repair_context
+                # Later patches must not resurrect fields the program already owns.
+                if exc.repair_base is None:
+                    exc.repair_base = fold_stray_columns(data, expected['layout'])
             if self.rejected_dir is not None:
                 try:
                     self.rejected_dir.mkdir(parents=True, exist_ok=True)

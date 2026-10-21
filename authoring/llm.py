@@ -91,25 +91,46 @@ class LLMStructuredOutputError(LLMError):
 
 
 class StructuredOutputError(ValueError):
-    """Validation feedback identifying fields safe to replace locally."""
-    def __init__(self, message: str, repair_paths=(), *, repair_context=None):
+    """Validation feedback identifying fields safe to replace locally.
+
+    ``repair_base`` is the candidate after program-owned normalization; field
+    patches merge into it so those corrections survive later repair rounds.
+    """
+    def __init__(self, message: str, repair_paths=(), *, repair_context=None, repair_base=None):
         super().__init__(message)
         self.repair_paths = tuple(sorted(set(repair_paths)))
         self.repair_context = repair_context
+        self.repair_base = repair_base
+
+
+def _repair_projection(base, paths):
+    """Show only required fields in their complete, unambiguous patch shape."""
+    result = {}
+    for path in paths:
+        if any(path.startswith(parent + '.') for parent in paths):
+            continue
+        keys, value, destination = path.split('.'), base, result
+        for key in keys:
+            value = value.get(key) if isinstance(value, dict) else None
+        for key in keys[:-1]:
+            destination = destination.setdefault(key, {})
+        destination[keys[-1]] = copy.deepcopy(value)
+    return result
 
 
 def _merge_repair(base, patch, paths):
     result = copy.deepcopy(base)
+    missing = '局部修复 JSON 补丁缺少字段 {}，请使用原来的嵌套层级；需要清空时显式返回 [] 或 ""，不要省略字段'
     for path in paths:
         keys = path.split('.')
         value, destination = patch, result
         for key in keys[:-1]:
             if not isinstance(value, dict) or key not in value:
-                raise StructuredOutputError(f'局部修复 JSON 补丁缺少字段 {path}，请使用原来的嵌套层级', paths)
+                raise StructuredOutputError(missing.format(path), paths)
             value = value[key]
             destination = destination.setdefault(key, {})
         if not isinstance(value, dict) or keys[-1] not in value:
-            raise StructuredOutputError(f'局部修复 JSON 补丁缺少字段 {path}，请使用原来的嵌套层级', paths)
+            raise StructuredOutputError(missing.format(path), paths)
         destination[keys[-1]] = copy.deepcopy(value[keys[-1]])
     return result
 
@@ -494,12 +515,13 @@ class LLMClient:
         token_ceiling = full_token_ceiling
         repair_base, repair_paths = None, ()
         repair_context, local_repair = None, False
-        rate_retries = 0
+        rate_retries, connection_retries, service_retries = 0, 0, 0
+        local_timeout = min(self.config.timeout, 90)
         while True:
             # Per-call recovery must not mutate the saved profile or cache identity.
             call_config = replace(self.config, max_tokens=token_budget)
             if local_repair:
-                call_config = replace(call_config, timeout=min(self.config.timeout, 90), retries=0,
+                call_config = replace(call_config, timeout=local_timeout, retries=0,
                                       reasoning_effort='low' if self.config.enable_reasoning else self.config.reasoning_effort)
             client = self if call_config == self.config else LLMClient(
                 call_config, progress=self.progress,
@@ -510,10 +532,26 @@ class LLMClient:
             except LLMRateLimitError as failure:
                 # Field patches deliberately disable inner transport retries.
                 # Their owning profile still controls cooldown retries for 429.
-                if client.config.retries != 0 or rate_retries >= self.config.retries:
+                if client.config.retries != 0 or service_retries >= self.config.retries:
                     raise
                 self.wait_for_rate_limit(failure, rate_retries, scope='局部字段修复')
                 rate_retries += 1
+                service_retries += 1
+                continue
+            except LLMConnectionError:
+                # A field patch's short first timeout is an optimization, not
+                # permission to discard its owning profile's recovery policy.
+                # Retry the exact patch once, retaining repair_base and paths.
+                if (not local_repair or connection_retries >= 1
+                        or service_retries >= self.config.retries):
+                    raise
+                local_timeout = self.config.timeout
+                connection_retries += 1
+                service_retries += 1
+                self._notify(f'局部字段修复连接或读取超时：仅重试当前补丁一次，'
+                             f'使用原配置超时 {local_timeout:g} 秒；'
+                             '保留正确字段，输出预算不变，不叠加底层服务重试')
+                time.sleep(1)
                 continue
             except LLMOutputTruncated as exc:
                 content, truncated = exc.content, True
@@ -559,7 +597,9 @@ class LLMClient:
                 self._notify(f"模型输出自动修复中（第 {attempt + 1}/{self.config.repair_retries} 次，任务继续运行）：{exc}")
                 paths = getattr(exc, 'repair_paths', ())
                 if decoded and paths:
-                    repair_base, repair_paths = result, paths
+                    normalized = getattr(exc, 'repair_base', None)
+                    repair_base = normalized if isinstance(normalized, dict) else result
+                    repair_paths = paths
                     repair_context = getattr(exc, 'repair_context', None) or repair_context
                 elif decoded and repair_base is not None:
                     # A later geometry/custom-validator error may involve other
@@ -575,13 +615,18 @@ class LLMClient:
                     truncation_retries = 0
                     if local_repair:
                         self._notify('局部字段修复使用小请求：保留原配置，本轮降低输出预算与推理强度；'
-                                     '连接/读取超时最多 90 秒，不叠加服务重试')
+                                     f'首次连接/读取超时最多 {local_timeout:g} 秒；'
+                                     '超时按原配置有界恢复，不叠加底层服务重试')
                 patch_hint = ''
                 if repair_base is not None:
                     self._notify('本轮局部字段修复：' + '、'.join(repair_paths) + '；其他字段由程序保留')
                     patch_hint = ('\n本轮只返回这些字段的 JSON 补丁：' + json.dumps(repair_paths, ensure_ascii=False)
-                                  + '。使用原有嵌套层级，完整返回指定字段；不要重写其他字段。程序会保留其他字段并重新校验整页。\n')
-                repair_content = json.dumps(repair_base, ensure_ascii=False) if repair_base is not None else content
+                                  + '。下面待修改数据就是补丁的完整嵌套结构；必须保留外层对象，'
+                                  '例如 visual.columns 需要 {"visual":{"columns":[...]}}，不能只返回 columns。'
+                                  '完整返回指定字段，每个字段都必须出现；需要清空时显式写 [] 或 ""，不要省略；'
+                                  '不要重写其他字段。程序会保留其他字段并重新校验整页。\n')
+                repair_content = (json.dumps(_repair_projection(repair_base, repair_paths), ensure_ascii=False)
+                                  if repair_base is not None else content)
                 context = repair_context if local_repair and isinstance(repair_context, str) else original_prompt
                 output = '仅返回指定字段的 JSON 补丁' if local_repair else '重新返回完整 JSON'
                 if repair_prompt is not None and not local_repair:

@@ -15,7 +15,7 @@ from .prompts import learning_units_prompt, outline_prompt, source_context, visu
 
 
 OUTLINE_PROMPT_VERSION = "ppt-outline-extraction-staged-v1"
-LOCAL_OUTLINE_PROMPT_VERSION = "unit-pages-v2"
+LOCAL_OUTLINE_PROMPT_VERSION = "unit-pages-v3"
 
 
 def _json(value: Any) -> str:
@@ -31,7 +31,7 @@ def local_outline_prompt(*, units, sources, template, options, visuals, assets, 
     unit = units[0]
     short_facts = [fact for fact in unit['facts'] if len(fact) <= 150]
     example_page = {'index': 1, 'title': unit['title'],
-                    'content_points': short_facts[:1] or ['围绕本单元目标说明已提供的事实与限制'],
+                    'content_points': short_facts or ['围绕本单元目标说明已提供的事实与限制'],
                     'slide_type': 'content', 'layout': body_layouts[0],
                     'source_refs': unit['source_refs'], 'learning_unit_ids': [unit['id']]}
     if visuals == 'auto':
@@ -39,7 +39,9 @@ def local_outline_prompt(*, units, sources, template, options, visuals, assets, 
     prompt = f"""当前阶段：教学大纲局部补页。仅返回本组正文页面。
 主题：{options.get('topic') or '依据已确认单元'}；受众：{options.get('audience') or '一般听众'}
 输出语言：{options.get('language', 'zh-CN')}；用户要求：{options.get('requirements') or '准确讲解已确认事实'}
-本次返回 1–{capacity} 张 content 页；复杂单元可拆成多页，每页只讲一个核心任务。
+本次返回 1–{capacity} 张 content 页；这是上限，不是目标页数。
+同一单元的事实、条件和边界应在一页内完整讲清，不要给每句话单独拆页，也不要重复展开来源中的其他单元。
+每个单元先安排一页；只有本次允许多页且内容确实无法在一页表达时才拆页。capacity=1 时必须恰好一页。
 禁止返回封面、目录、过渡、结论、致谢或整份大纲。其他已确认页面由程序保留。
 仅返回 JSON 对象 {{"slides":[页面对象]}}，不添加根 title、total_pages、learning_units 或说明文字。
 index 和 slide_type 由程序根据本次正文任务确定，不需要重新策划页码或页类型。
@@ -47,7 +49,7 @@ index 和 slide_type 由程序根据本次正文任务确定，不需要重新�
 每页 learning_unit_ids 只能绑定一个真实 id；不要使用示例外的 id、占位文字或空数组。
 本组仅有一个单元时，程序可补充省略或空的 learning_unit_ids，并规范化该唯一 id 的重复/单值写法；多个单元时必须逐页明确选择。
 title 为 1–100 字符；content_points 为 1–8 条文本，每条 1–150 字符。
-content_points 必须讲解绑定单元的 objective、facts 及必要条件，不能只写主题、导航或收束。
+content_points 必须完整讲解绑定单元的 objective、全部 facts 及必要条件，不能只写主题、导航或收束。
 source_refs 为非空真实 id 数组，按实际依据选择；每个待补单元的返回页合起来要覆盖其已确认来源。
 layout 只从正文版式 {_json(body_layouts)} 选择，不能把正文内容安排到 cover/section/closing。
 保留精确数值、单位、日期、前提与不确定性，不编造外部知识或图片，不生成讲稿或执行代码。

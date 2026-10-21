@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import copy
 import json
+import re
 
 from .llm import LLMError, LLMStructuredOutputError
 from .outline_detail import source_steps, validate_step_coverage, validate_unit_coverage
@@ -12,6 +13,37 @@ from .prompts import generation_system_prompt, learning_units_prompt
 from .sources import split_text
 
 CHUNK_SIZES = {'fast': 1500, 'normal': 3000, 'deep': 4000}
+
+
+def _non_teaching_footer_ids(sources):
+    """Recognize an explicit subscription/motivational trailer, even when split.
+
+    This only changes mandatory page coverage. Raw text and legal source IDs
+    remain intact. Short technical conclusions, standalone quotations, mixed
+    sections and trailers from another document are never exempted.
+    """
+    documents = {}
+    for source in sources:
+        documents.setdefault(source['id'].rsplit(':s', 1)[0], []).append(source)
+    trailer = re.compile(r'(?m)^[ \t]*\*\*关注[^\r\n]{1,120}\*\*[ \t\r\n]+'
+                         r'\*(?P<slogan>(?:每天进步|一起学习|持续学习|欢迎关注|感谢关注|验证之路)'
+                         r'[^\r\n]{0,80})\*[ \t\r\n]*\Z')
+    optional = set()
+    for sections in documents.values():
+        combined = '\n\n'.join(source['text'] for source in sections)
+        match = trailer.search(combined)
+        if match is None or re.search(
+                r'[0-9=<>]|PCIe|ACK|BAR|DMA|TLP|DLLP|MSE|BME|必须|不能|不等于|'
+                r'需要|前提|条件|寄存器|复位|时钟|链路|带宽|协议|计算', match.group('slogan'), re.I):
+            continue
+        offset = 0
+        for source in sections:
+            text = source['text']
+            first_text = offset + len(text) - len(text.lstrip())
+            if text.strip() and first_text >= match.start():
+                optional.add(source['id'])
+            offset += len(text) + 2
+    return optional
 
 
 def chunk_sources(sources, *, chunk_size=3000, overlap=200):
@@ -106,6 +138,7 @@ def generate_file_outline(planner, sources, *, topic, audience, language, slide_
     sources = planner._sources(sources)
     chunks = chunk_sources(sources, chunk_size=min(CHUNK_SIZES[analysis_depth], planner.max_source_chars))
     source_ids = {s['id'] for s in sources}
+    optional_footer_ids = _non_teaching_footer_ids(sources)
     detailed = outline_detail == 'detailed' and slide_count is None
     if detailed and len(source_steps(sources)) > 100:
         raise ValueError('资料的独立编号步骤超过 100 页上限，请拆分资料或选择简洁概览')
@@ -195,7 +228,7 @@ def generate_file_outline(planner, sources, *, topic, audience, language, slide_
                        assets=planner.assets, outline_detail=outline_detail, step_units=steps,
                        learning_units=ledger)
         previous_outline = state['outline']
-        required_refs = {s['id'] for s in current}
+        required_refs = {s['id'] for s in current} - optional_footer_ids
         if previous_outline:
             required_refs.update(ref for page in previous_outline['slides'] for ref in page['source_refs'])
 

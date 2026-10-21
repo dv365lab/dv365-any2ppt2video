@@ -132,6 +132,8 @@ OpenAI 兼容服务密钥优先通过 `TTS_API_KEY` / `OPENAI_API_KEY` 环境变
 
 `--tts-workers N` 并行处理各页，edge 最多 2；每段缓存包含后端、音色、参数和文本签名。`--force` 强制重配，PPT 数字人阶段也会重建口型片段缓存。`--dry-run` 仅校对，不访问配音服务。
 
+针对 [edge-tts #490](https://github.com/rany2/edge-tts/issues/490) 的旧合成地址 403，程序在客户端仍使用 `speech.platform.bing.com/consumer/speech/synthesize/readaloud/edge/v1` 时自动切换到微软新合成地址 `api.msedgeservices.com/tts/cognitiveservices/websocket/v1`，保持晓晓等音色、原认证算法、语速和逐词时间戳不变，不修改安装的第三方包。上游已经使用其他地址时不覆盖；这是旧版客户端的临时兼容，官方修复后可删除。旧音频缓存继续复用。新地址仍返回 403 时停止本轮重复请求及后续排队页面的网络调用，并保留 PPT、讲稿与有效音频缓存。音色列表能刷新并不证明实际配音可用；不会静默更换音色。再次开始任务会重新尝试连接，或可显式选择其他已配置的 TTS 后端。
+
 ## 片头、竖屏与章节
 
 ```powershell

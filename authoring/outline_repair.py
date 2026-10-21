@@ -27,6 +27,46 @@ def _renumber(outline):
     return outline
 
 
+def _compact_text_pages(outline, units):
+    """Recover page slots without rewriting facts or combining distinct units.
+
+    Only text plans of the same unit can be repacked. Their original headings,
+    points, sources and visual instructions remain present verbatim. Illustrated
+    pages and navigation retain their existing fields.
+    """
+    result = copy.deepcopy(outline)
+    groups = {}
+    for position, page in enumerate(result['slides']):
+        if (page.get('slide_type') == 'content' and page.get('layout') == 'content'
+                and page.get('visual_kind', 'none') == 'none' and _bound(page, units)):
+            groups.setdefault(page['learning_unit_ids'][0], []).append(position)
+    replacements, removed = {}, set()
+    for unit_id, positions in groups.items():
+        if len(positions) < 2:
+            continue
+        pages = [result['slides'][position] for position in positions]
+        points = list(dict.fromkeys(text for page in pages
+                                    for text in [page['title'], *page['content_points']]))
+        goals = '；'.join(dict.fromkeys(page.get('visual_goal', '') for page in pages
+                                      if page.get('visual_goal')))
+        count = (len(points) + 7) // 8
+        if count >= len(pages) or len(goals) > 160:
+            continue
+        refs = list(dict.fromkeys(ref for page in pages for ref in page['source_refs']))
+        packed = []
+        for offset in range(count):
+            page = {**pages[0], 'title': units[unit_id]['title'],
+                    'content_points': points[offset * 8:(offset + 1) * 8], 'source_refs': refs}
+            if any('visual_kind' in original for original in pages):
+                page.update(visual_kind='none', visual_goal=goals)
+            packed.append(page)
+        replacements[positions[0]] = packed
+        removed.update(positions[1:])
+    result['slides'] = [page for position, original in enumerate(result['slides'])
+                        if position not in removed for page in replacements.get(position, [original])]
+    return _renumber(result)
+
+
 def _insert(outline, pages, unit_id, units):
     if len(outline['slides']) + len(pages) > 100:
         raise LLMError('详细教学补页将超过 100 页上限，请拆分资料或选择简洁概览；已保留原草稿')
@@ -226,6 +266,22 @@ def repair_outline_coverage(planner, candidate, *, previous_outline, learning_un
             if draft_ready:
                 draft_ready(copy.deepcopy(result))
     covered = {page['learning_unit_ids'][0] for page in result['slides'] if page['slide_type'] == 'content'}
+    def reserve_pages(count):
+        nonlocal result
+        if len(result['slides']) + count <= 100:
+            return
+        before = len(result['slides'])
+        result = _compact_text_pages(result, units)
+        if len(result['slides']) < before:
+            planner.progress(f'大纲页数预算恢复：同一单元的文字页由 {before} 页整理为 '
+                             f'{len(result["slides"])} 页；保留全部原要点、标题和来源，'
+                             f'为待补内容预留 {count} 张页面')
+            if draft_ready:
+                draft_ready(copy.deepcopy(result))
+        if len(result['slides']) + count > 100:
+            raise LLMError('详细教学保留全部现有内容并覆盖待补单元仍超过 100 页上限，'
+                           '无法无损整理；请拆分资料或选择简洁概览；已保留原草稿')
+    reserve_pages(sum(unit['id'] not in covered for unit in learning_units))
     old_units = {unit['id']: unit for unit in (previous_outline or {}).get('learning_units', [])}
     for unit in learning_units:
         unit_id = unit['id']
@@ -244,12 +300,18 @@ def repair_outline_coverage(planner, candidate, *, previous_outline, learning_un
         else:
             old_pages = []
         if old_pages:
+            remaining = sum(item['id'] not in covered and item['id'] != unit_id
+                            for item in learning_units)
+            if len(result['slides']) + len(old_pages) + remaining > 100:
+                old_pages = _compact_text_pages({'slides': old_pages}, units)['slides']
+            reserve_pages(len(old_pages) + remaining)
             planner.progress(f'大纲覆盖恢复：{unit_id} 丢失，恢复上轮 {len(old_pages)} 张已校验页面，无需请求模型')
             pages = old_pages
         else:
             pages = _request_pages(planner, units=[unit], sources=sources, template=template,
-                options=options, capacity=min(4, 100 - len(result['slides'])))
+                options=options, capacity=1)
         _insert(result, pages, unit_id, learning_units)
+        covered.add(unit_id)
         if draft_ready:
             draft_ready(copy.deepcopy(result))
     validate_outline(result, source_ids, template=template)

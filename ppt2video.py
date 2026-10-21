@@ -664,7 +664,33 @@ class TTSBackend:
         raise NotImplementedError
 
 
+def _configure_edge_synthesis_endpoint():
+    """Temporary compatibility for edge-tts #490; preserve upstream fixes.
+
+    Only redirect the legacy synthesis URL. Do not alter token generation,
+    browser version, headers, voice, timings, TLS or installed package files.
+    https://github.com/rany2/edge-tts/issues/490
+    """
+    from urllib.parse import urlsplit
+    import edge_tts.communicate as communicate
+    current = getattr(communicate, 'WSS_URL', '')
+    if not isinstance(current, str):
+        return False
+    endpoint = urlsplit(current)
+    if (endpoint.scheme != 'wss' or endpoint.hostname != 'speech.platform.bing.com'
+            or endpoint.path != '/consumer/speech/synthesize/readaloud/edge/v1'):
+        return False
+    from edge_tts.constants import TRUSTED_CLIENT_TOKEN
+    communicate.WSS_URL = ('wss://api.msedgeservices.com/tts/cognitiveservices/websocket/v1'
+                           '?Ocp-Apim-Subscription-Key=' + TRUSTED_CLIENT_TOKEN)
+    return True
+
+
 class EdgeTTS(TTSBackend):
+    def __init__(self, args):
+        super().__init__(args)
+        self._service_rejected = None
+
     @property
     def signature(self) -> str:
         a = self.args
@@ -672,6 +698,8 @@ class EdgeTTS(TTSBackend):
 
     async def _once(self, text: str, out_path: Path) -> list[Word]:
         import edge_tts
+        if _configure_edge_synthesis_endpoint():
+            log('Edge 配音地址兼容：使用 api.msedgeservices.com；音色、认证算法和逐词时间戳保持原设置')
         a = self.args
         kwargs = dict(rate=a.rate, volume=a.volume, pitch=a.pitch)
         try:
@@ -691,6 +719,8 @@ class EdgeTTS(TTSBackend):
         return words
 
     def synthesize(self, text: str, out_path: Path) -> Optional[list[Word]]:
+        if self._service_rejected is not None:
+            raise RuntimeError(self._service_rejected) from None
         try:
             import edge_tts  # noqa: F401
         except ImportError:
@@ -700,6 +730,14 @@ class EdgeTTS(TTSBackend):
             try:
                 return asyncio.run(self._once(text, out_path))
             except Exception as e:  # 网络抖动、限流时重试
+                if getattr(e, 'status', None) == 403:
+                    # edge-tts already retries 403 once after clock correction.
+                    # More queued pages must not hammer the rejected endpoint.
+                    self._service_rejected = (
+                        'Edge 语音服务返回 HTTP 403，拒绝配音连接；本次停止重复请求。'
+                        '已完成的 PPT、讲稿和音频缓存保留；请待服务恢复后续跑，'
+                        '或选择其他已配置的 TTS 后端。')
+                    raise RuntimeError(self._service_rejected) from None
                 last = e
                 log(f"edge-tts 第 {attempt} 次失败: {e!s:.120}，{2 * attempt}s 后重试")
                 time.sleep(2 * attempt)

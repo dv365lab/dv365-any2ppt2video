@@ -147,7 +147,10 @@ class OutlineCoverageRepairTests(unittest.TestCase):
 
     def test_page_limit_rejects_missing_coverage_without_silently_dropping_pages(self):
         previous = self.outline([self.page(1), self.page(2)], self.units[:2])
-        candidate = self.outline([self.page(1, title=f'已有有效页 {index}') for index in range(100)],
+        pages = [self.page(1, title=f'已有有效页 {index}') for index in range(100)]
+        for index, page in enumerate(pages):
+            page['content_points'] = [f'不可丢失的独立事实 {index}-{point}' for point in range(8)]
+        candidate = self.outline(pages,
                                  self.units[:2])
         before = copy.deepcopy(candidate)
         with patch.object(LLMClient, 'complete', side_effect=AssertionError('已达上限不应调用模型')) as complete:
