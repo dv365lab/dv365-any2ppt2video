@@ -684,7 +684,7 @@ def run_workflow(sources, output=None, *, template, landppt_root=None,
             emit('根据指定模板生成 PPT，并为每一页写入详细 Notes')
             render_build = work / 'render' / uuid.uuid4().hex[:12]
             render_deck(slides, target, template=template, master_root=master_root, build=render_build,
-                        assets=asset_registry, document_title=outline['title'])
+                        assets=asset_registry, document_title=outline['title'], progress=emit)
             if not target.is_file():
                 raise RuntimeError('PPT 渲染未生成输出文件')
             cache['ppt'] = {'key': rendered_key, 'output': str(target), 'sha256': _file_hash(target)}

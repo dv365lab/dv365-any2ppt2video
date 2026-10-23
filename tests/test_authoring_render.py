@@ -1,4 +1,5 @@
 import hashlib
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -9,7 +10,7 @@ from pptx import Presentation
 from pptx.dml.color import RGBColor
 from pptx.util import Inches, Pt
 
-from authoring.render import render_deck, build_svg_project
+from authoring.render import _build_builtin, _normalize, render_deck, build_svg_project
 
 
 def slides():
@@ -168,15 +169,18 @@ class AuthoringRenderTests(unittest.TestCase):
                 calls.append(command)
                 if command[1].endswith("svg_to_pptx.py"):
                     target = Path(command[command.index("-o") + 1])
-                    render_deck(slides(), target)
+                    _build_builtin(_normalize(slides()), "clean").save(target)
+                if command[1].endswith("pptx_delivery_check.py"):
+                    return subprocess.CompletedProcess(command, 0, b'{"status": "passed", "advisories": []}', b"")
             with patch("authoring.render.subprocess.run", side_effect=run):
                 render_deck(slides(), root / "out.pptx", master_root=root / "master")
-            self.assertEqual(len(calls), 3)
+            self.assertEqual(len(calls), 4)
             self.assertTrue(calls[0][1].endswith("attribution_guard.py"))
             self.assertIn("--canonical-authoring", calls[1])
             self.assertIn("--stage", calls[1])
             self.assertIn("--with-notes", calls[2])
             self.assertNotIn("--enable-dangerous-nonconforming-svg-export", calls[2])
+            self.assertTrue(calls[3][1].endswith("pptx_delivery_check.py"))
 
 
 if __name__ == "__main__":

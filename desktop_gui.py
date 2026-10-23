@@ -38,6 +38,20 @@ VIDEO_ENCODERS = {"自动（优先 GPU）": "auto", "NVIDIA GPU": "nvenc", "CPU"
 SPEECH_SPEEDS = {"标准语速（1.0 倍）": "1.0", "快速播放（1.1 倍）": "1.1"}
 MATERIAL_SUFFIXES = set(SUPPORTED_EXTENSIONS)
 DEFAULT_TEMPLATE = "F:/BaiduSyncdisk/自媒体素材/PPT模板/PPT-Template-XHS-CN-v5.pptx"
+GUI_PREFERENCES_PATH = ROOT / ".settings" / "gui.json"
+# The log keeps at least this height (header and about six lines) when a long form shrinks.
+LOG_MIN_HEIGHT = 150
+# Remembered between sessions: reusable choices only. Inputs, outputs, work
+# directories, per-project media, review-only runs and secrets start fresh.
+PERSISTED_FIELDS = {
+    "convert": ("stage", "notes_mode", "notes_words", "render", "tts", "speech_speed", "voice", "workers",
+                "video_encoder", "cpu_threads", "subtitles", "vertical",
+                "avatar_ref", "avatar_pos", "avatar_size", "avatar_shape"),
+    "avatar": ("driver", "ref", "driver_cmd", "driver_cwd", "shape", "pos", "size", "video_encoder", "cpu_threads"),
+    "materials": ("stage", "ocr", "tts", "speech_speed", "voice", "avatar_ref", "avatar_pos", "avatar_size",
+                  "avatar_shape", "slides_mode", "slides", "notes_mode", "notes_words", "outline_detail", "visuals",
+                  "template", "render", "video_encoder", "cpu_threads"),
+}
 
 
 def build_outline_detail_control(parent, variable):
@@ -422,8 +436,8 @@ def make_command(mode, values, advanced=""):
 class DesktopApp:
     def __init__(self, window):
         import tkinter as tk
-        from tkinter import ttk
-        self.tk, self.ttk, self.window = tk, ttk, window
+        from tkinter import font as tkfont, ttk
+        self.tk, self.ttk, self.tkfont, self.window = tk, ttk, tkfont, window
         self.process = None
         self.thread = None
         self.cancel_event = threading.Event()
@@ -450,151 +464,484 @@ class DesktopApp:
         self.voice_refreshing = False
         self.init_model_fields()
         window.title("PPT 转讲解视频")
-        window.geometry("920x840")
-        window.minsize(760, 700)
-        shell = ttk.Frame(window, padding=14)
+        self.scroll_canvases, self.form_panels, self.form_toolbars = set(), {}, {}
+        self._fit_pending, self._fit_job, self._tab_strip = False, None, 0
+        self.more_open, self.more_sections, self.field_choices = {}, {}, {}
+        self.preferences_path = None
+        self._fit_window()
+        style = ttk.Style(window)
+        self._background = style.lookup("TFrame", "background") or "SystemButtonFace"
+        base = tkfont.nametofont("TkDefaultFont")
+        style.configure("Primary.TButton", font=(base.actual("family"), base.actual("size"), "bold"), padding=(16, 4))
+        style.configure("Hint.TLabel", foreground="#4b5563")
+        shell = self.shell = ttk.Frame(window, padding=(14, 10, 14, 10))
         shell.pack(fill="both", expand=True)
-        ttk.Label(shell, text="PPT 转讲解视频", font=("Microsoft YaHei UI", 18, "bold")).pack(anchor="w")
-        ttk.Label(shell, text="先校对备注，再生成视频。配音、字幕与数字人均可独立重跑。").pack(anchor="w", pady=(4, 12))
+        shell.columnconfigure(0, weight=1)
+        heading = self.shell_heading = ttk.Frame(shell)
+        heading.grid(row=0, column=0, sticky="ew")
+        ttk.Label(heading, text="PPT 转讲解视频", font=("Microsoft YaHei UI", 16, "bold")).pack(side="left")
+        ttk.Label(heading, text="先校对备注，再生成视频。配音、字幕与数字人均可独立重跑。", style="Hint.TLabel").pack(
+            side="left", padx=(14, 0), pady=(6, 0))
+        # Top to bottom: settings at their natural height, then the actions
+        # that use them, then the log, which takes all remaining height.
         self.tabs = ttk.Notebook(shell)
-        self.tabs.pack(fill="x")
-        for mode, label in [("convert", "PPT 转视频"), ("avatar", "数字人画中画")]:
-            container = ttk.Frame(self.tabs)
-            self.tabs.add(container, text=label)
-            if mode == "convert":
-                header = ttk.Frame(container, padding=(12, 8))
-                header.pack(fill="x")
-                header.columnconfigure(1, weight=1)
-                self.convert_model_button = ttk.Button(header, text="大模型配置…", command=self.open_model_settings)
-                self.convert_model_button.grid(row=0, column=0, sticky="w", padx=(0, 12))
-                self.pron_rules_buttons["convert"] = ttk.Button(header, text="配音读法规则…", command=self.open_pron_rules)
-                self.pron_rules_buttons["convert"].grid(row=0, column=2, sticky="e", padx=(12, 0))
-                ttk.Label(header, textvariable=self.material_model_info, foreground="#4b5563", wraplength=650).grid(
-                    row=0, column=1, sticky="w")
-                canvas = self.convert_canvas = tk.Canvas(container, height=420, highlightthickness=0)
-                scrollbar = ttk.Scrollbar(container, orient="vertical", command=canvas.yview)
-                canvas.configure(yscrollcommand=scrollbar.set)
-                scrollbar.pack(side="right", fill="y")
-                canvas.pack(fill="both", expand=True)
-                panel = ttk.Frame(canvas, padding=12)
-                item = canvas.create_window((0, 0), window=panel, anchor="nw")
-                panel.bind("<Configure>", lambda _, c=canvas: c.configure(scrollregion=c.bbox("all")))
-                canvas.bind("<Configure>", lambda event, c=canvas, i=item: c.itemconfigure(i, width=event.width))
-                canvas.bind("<MouseWheel>", lambda event, c=canvas: c.yview_scroll(-int(event.delta / 120), "units"))
-            else:
-                panel = ttk.Frame(container, padding=12)
-                panel.pack(fill="x")
-            panel.columnconfigure(1, weight=1)
-            self.fields[mode] = {}
-            row = 0
-            def field(key, caption, default="", choices=None, browse=None, editable=False):
-                nonlocal row
-                variable = tk.StringVar(value=default)
-                self.fields[mode][key] = variable
-                label_widget = ttk.Label(panel, text=caption, width=16)
-                label_widget.grid(row=row, column=0, sticky="w", pady=3)
-                widget = ttk.Combobox(panel, textvariable=variable, values=choices, state="normal" if editable else "readonly") if choices else ttk.Entry(panel, textvariable=variable)
-                widget.grid(row=row, column=1, sticky="ew", padx=(0, 8), pady=3)
-                row_widgets = [label_widget, widget]
-                if browse:
-                    button = ttk.Button(panel, text="选择…", command=lambda v=variable, b=browse: self.browse(v, b))
-                    button.grid(row=row, column=2)
-                    row_widgets.append(button)
-                if mode == "avatar":
-                    self.avatar_rows[key] = row_widgets
-                elif mode == "convert" and key.startswith("avatar_"):
-                    self.convert_avatar_rows[key] = row_widgets
-                if key == "voice":
-                    self.voice_widgets[mode] = widget
-                    self.voice_buttons[mode] = ttk.Button(panel, text="刷新音色", command=lambda current=mode: self.refresh_voices(current))
-                    self.voice_buttons[mode].grid(row=row, column=2)
-                row += 1
-            field("input", "输入文件", browse="pptx" if mode == "convert" else "video")
-            if mode == "convert":
-                field("stage", "生成到哪一步", "生成 PPT 和配音视频", list(CONVERT_STAGES))
-            field("output", "配音视频 MP4" if mode == "convert" else "输出 MP4", browse="save")
-            field("build", "中间文件目录", browse="dir")
-            field("video_encoder", "视频编码", "自动（优先 GPU）", list(VIDEO_ENCODERS))
-            field("cpu_threads", "视频 CPU 线程", "4", ["2", "4", "8"], editable=True)
-            if mode == "convert":
-                self.fields[mode].update(self.model_fields)
-                field("avatar_ref", "数字人参考素材", browse="any")
-                field("avatar_pos", "数字人位置", "右下角", list(MATERIAL_AVATAR_POSITIONS))
-                field("avatar_size", "数字人宽度比例", "0.22")
-                field("avatar_shape", "数字人形状", "圆形", list(MATERIAL_AVATAR_SHAPES))
-                self.convert_hint = tk.StringVar()
-                ttk.Label(panel, textvariable=self.convert_hint, wraplength=650, foreground="#4b5563").grid(
-                    row=row, column=0, columnspan=3, sticky="w", pady=(4, 8))
-                row += 1
-                field("notes_mode", "讲稿处理", "模型生成/完善讲稿", list(PPT_NOTES_MODES))
-                field("notes_words", "每页讲稿字数", "auto", ["auto", "180", "300", "500", "800"], editable=True)
-                ttk.Button(panel, text="编辑逐页备注…", command=self.edit_input_notes).grid(row=row, column=1, sticky="w", pady=3)
-                row += 1
-                field("render", "渲染方式", "powerpoint" if os.name == "nt" else "soffice", ["powerpoint", "soffice"])
-                field("tts", "配音后端", "edge", ["edge", "openai", "cmd", "azure"])
-                field("speech_speed", "播放语速", "标准语速（1.0 倍）", list(SPEECH_SPEEDS))
-                field("voice", "音色（可自定义）", voice_label("edge", default_voice("edge")), voice_labels("edge"), editable=True)
-                self.voice_status[mode] = tk.StringVar(value="常用音色；可刷新在线列表或填写自定义 ID。")
-                ttk.Label(panel, textvariable=self.voice_status[mode], foreground="#4b5563", wraplength=600).grid(
-                    row=row, column=1, columnspan=2, sticky="w")
-                row += 1
-                self.fields[mode]["tts"].trace_add("write", lambda *_: self.update_voice_backend("convert"))
-                self.voice_backends[mode] = "edge"
-                field("workers", "并发配音数", "1", ["1", "2", "4", "8"])
-                field("pron_map", "术语表 JSON", browse="json")
-                field("bgm", "背景音乐", browse="audio")
-                field("intro", "片头视频", browse="video")
-                field("outro", "片尾视频", browse="video")
-                options = ttk.Frame(panel)
-                options.grid(row=row, column=1, sticky="w", pady=6)
-                for key, caption, default in [("subtitles", "烧录字幕", True), ("vertical", "竖屏", False), ("dry_run", "仅校对备注", False)]:
-                    var = tk.BooleanVar(value=default)
-                    self.fields[mode][key] = var
-                    ttk.Checkbutton(options, text=caption, variable=var).pack(side="left", padx=(0, 14))
-                self.fields[mode]["stage"].trace_add("write", lambda *_: self.update_convert_mode())
-                self.fields[mode]["dry_run"].trace_add("write", lambda *_: self.update_convert_mode())
-                self.update_convert_mode()
-            else:
-                field("driver", "驱动类型", "对口型（MuseTalk）", list(AVATAR_DRIVERS))
-                field("ref", "参考照片 / 视频", browse="any")
-                field("driver_cmd", "驱动命令 / @文件")
-                field("driver_cwd", "驱动工作目录", browse="dir")
-                field("avatar_video", "整段数字人视频", browse="video")
-                field("idle", "待机视频", browse="video")
-                field("shape", "小窗形状", "circle", ["circle", "rounded", "rect"])
-                field("pos", "默认位置", "br", ["br", "bl", "tr", "tl"])
-                field("size", "小窗宽度比例", "0.22")
-                self.avatar_hint = tk.StringVar()
-                ttk.Label(panel, textvariable=self.avatar_hint, wraplength=660, foreground="#4b5563").grid(
-                    row=row, column=0, columnspan=3, sticky="w", pady=(8, 0))
-                self.fields["avatar"]["driver"].trace_add("write", lambda *_: self.update_avatar_mode())
-                self.update_avatar_mode()
+        self.tabs.grid(row=1, column=0, sticky="ew", pady=(8, 0))
+        self.build_convert_tab()
+        self.build_avatar_tab()
         self.build_materials_tab()
-        ttk.Label(shell, text='高级参数（按命令行格式；含空格路径用双引号；支持全部 CLI 参数）').pack(anchor="w", pady=(10, 4))
-        self.advanced = tk.StringVar()
-        ttk.Entry(shell, textvariable=self.advanced).pack(fill="x")
-        buttons = ttk.Frame(shell)
-        buttons.pack(fill="x", pady=10)
-        self.start_button = ttk.Button(buttons, text="开始任务", command=self.start)
-        self.start_button.pack(side="left")
-        self.stop_button = ttk.Button(buttons, text="停止", command=self.stop, state="disabled")
-        self.stop_button.pack(side="left", padx=8)
-        ttk.Button(buttons, text="查看参数说明", command=self.show_help).pack(side="left")
-        ttk.Button(buttons, text="打开输出目录", command=self.open_output).pack(side="left", padx=8)
-        self.import_button = ttk.Button(buttons, text="导入项目成品", command=self.import_master)
-        self.import_button.pack(side="left")
-        self.result_button = ttk.Button(buttons, text="查看结果", command=lambda: self.show_result_window(self.last_result), state="disabled")
-        self.result_button.pack(side="left", padx=8)
-        self.status = tk.StringVar(value="就绪")
-        ttk.Label(buttons, textvariable=self.status).pack(side="right")
-        from tkinter.scrolledtext import ScrolledText
-        self.log = ScrolledText(shell, height=10, font=("Consolas", 10), state="disabled")
-        self.log.pack(fill="both", expand=True)
+        self._build_actions(shell)
+        self.log_frame = self._build_log(shell)
+        self.log_frame.grid(row=4, column=0, sticky="nsew", pady=(8, 0))
+        shell.rowconfigure(4, weight=1)
+        # The tab strip and notebook border: notebook request minus its tallest page's request.
+        window.update_idletasks()
+        self._tab_strip = max(0, self.tabs.winfo_reqheight() - max(
+            self.tabs.nametowidget(page).winfo_reqheight() for page in self.tabs.tabs()))
+        shell.bind("<Configure>", self._schedule_fit, add="+")
+        self.tabs.bind("<<NotebookTabChanged>>", self._schedule_fit, add="+")
+        self._install_wheel_routing()
         self.window.protocol("WM_DELETE_WINDOW", self.close)
-        self.window.after(100, self.poll)
+        self.window.bind("<Destroy>", self._on_destroy, add="+")
+        self._poll_job = self.window.after(100, self.poll)
+        self._schedule_fit()
+
+    def _on_destroy(self, event):
+        # Pending callbacks would call Tcl commands that no longer exist.
+        if event.widget is self.window:
+            for job in (self._poll_job, self._fit_job if self._fit_pending else None):
+                if job:
+                    self.window.after_cancel(job)
+            self._poll_job, self._fit_pending = None, False
+
+    def _current_canvas(self):
+        return (self.convert_canvas, self.avatar_canvas, self.material_canvas)[
+            ("convert", "avatar", "materials").index(self.mode())]
+
+    def _schedule_fit(self, *_):
+        if not self._fit_pending and not self.closed:
+            self._fit_pending = True
+            self._fit_job = self.window.after_idle(self._fit_form)
+
+    def _fit_form(self):
+        """Size the current page to its content; shrink it (and scroll) only to keep the log visible.
+
+        Uses only sizes that do not depend on the form's own height (window
+        height and the requested heights of the fixed rows), so it settles in
+        one pass instead of chasing a layout that is still changing.
+        """
+        self._fit_pending = False
+        if self.closed:
+            return
+        current = self._current_canvas()
+        content = max(1, self.form_panels[current].winfo_reqheight())
+        # Other pages must not stretch the notebook to their height.
+        for canvas in self.scroll_canvases:
+            if canvas is not current and int(canvas.cget("height")) != 1:
+                canvas.configure(height=1)
+        interior = self.shell.winfo_height() - 20
+        if interior <= 1:
+            height = content
+        else:
+            fixed = self.shell_heading.winfo_reqheight() + self.action_bar.winfo_reqheight() + 8 + 10 + 8
+            if self.advanced_row.winfo_manager():
+                fixed += self.advanced_row.winfo_reqheight() + 8
+            page = self._tab_strip + self.form_toolbars[current].winfo_reqheight()
+            height = max(120, min(content, interior - fixed - page - LOG_MIN_HEIGHT))
+        if int(current.cget("height")) != height:
+            current.configure(height=height)
+
+    def _fit_window(self):
+        """Open at a size that fits this screen instead of a fixed 920x840."""
+        screen_width, screen_height = self.window.winfo_screenwidth(), self.window.winfo_screenheight()
+        width, height = min(1120, screen_width - 60), min(880, screen_height - 90)
+        self.window.geometry(f"{width}x{height}+{max(0, (screen_width - width) // 2)}+"
+                             f"{max(0, (screen_height - height - 60) // 2)}")
+        self.window.minsize(min(820, width), min(560, height))
+
+    def _build_actions(self, shell):
+        tk, ttk = self.tk, self.ttk
+        bar = self.action_bar = ttk.Frame(shell)
+        bar.grid(row=3, column=0, sticky="ew", pady=(10, 0))
+        self.advanced = tk.StringVar()
+        self.advanced_open = tk.BooleanVar(value=False)
+        row = self.advanced_row = ttk.Frame(shell)
+        row.grid(row=2, column=0, sticky="ew", pady=(8, 0))
+        row.grid_remove()
+        ttk.Label(row, text="高级参数").pack(side="left")
+        ttk.Entry(row, textvariable=self.advanced).pack(side="left", fill="x", expand=True, padx=8)
+        ttk.Label(row, text="当前页的命令行参数，含空格的路径加双引号", style="Hint.TLabel").pack(side="left")
+        self.start_button = ttk.Button(bar, text="开始任务", style="Primary.TButton", command=self.start)
+        self.start_button.pack(side="left")
+        self.stop_button = ttk.Button(bar, text="停止", command=self.stop, state="disabled")
+        self.stop_button.pack(side="left", padx=(8, 0))
+        ttk.Separator(bar, orient="vertical").pack(side="left", fill="y", padx=12, pady=2)
+        self.result_button = ttk.Button(bar, text="查看结果", command=lambda: self.show_result_window(self.last_result),
+                                        state="disabled")
+        self.result_button.pack(side="left")
+        ttk.Button(bar, text="打开输出目录", command=self.open_output).pack(side="left", padx=(8, 0))
+        self.import_button = ttk.Button(bar, text="导入项目成品", command=self.import_master)
+        self.import_button.pack(side="left", padx=(8, 0))
+        ttk.Separator(bar, orient="vertical").pack(side="left", fill="y", padx=12, pady=2)
+        ttk.Button(bar, text="查看参数说明", command=self.show_help).pack(side="left")
+        ttk.Checkbutton(bar, text="高级参数", variable=self.advanced_open, command=self.toggle_advanced).pack(
+            side="left", padx=(12, 0))
+        self.status = tk.StringVar(value="就绪")
+        ttk.Label(bar, textvariable=self.status).pack(side="right")
+        self.advanced.trace_add("write", lambda *_: self._advanced_changed())
+
+    def _advanced_changed(self):
+        # Hidden flags would still change the command, so non-empty ones stay visible.
+        if self.advanced.get().strip() and not self.advanced_open.get():
+            self.advanced_open.set(True)
+            self.toggle_advanced()
+
+    def toggle_advanced(self):
+        if self.advanced_open.get() or self.advanced.get().strip():
+            self.advanced_open.set(True)
+            self.advanced_row.grid()
+        else:
+            self.advanced_row.grid_remove()
+        self._schedule_fit()
+
+    def _build_log(self, parent):
+        ttk = self.ttk
+        from tkinter.scrolledtext import ScrolledText
+        frame = ttk.Frame(parent)
+        header = ttk.Frame(frame)
+        header.pack(side="top", fill="x", pady=(0, 2))
+        ttk.Label(header, text="运行日志").pack(side="left")
+        ttk.Button(header, text="清空日志", command=self.clear_log).pack(side="right")
+        self.log = ScrolledText(frame, height=6, font=("Consolas", 10), state="disabled")
+        self.log.pack(side="top", fill="both", expand=True)
+        return frame
+
+    def clear_log(self):
+        self.log.configure(state="normal")
+        self.log.delete("1.0", "end")
+        self.log.configure(state="disabled")
+
+    def _form_tab(self, title):
+        """A notebook page: a fixed toolbar and a form that fills the height and scrolls only when needed."""
+        tk, ttk = self.tk, self.ttk
+        page = ttk.Frame(self.tabs)
+        self.tabs.add(page, text=f" {title} ")
+        toolbar = ttk.Frame(page, padding=(10, 8, 10, 2))
+        toolbar.pack(side="top", fill="x")
+        body = ttk.Frame(page)
+        body.pack(side="top", fill="both", expand=True)
+        canvas = tk.Canvas(body, highlightthickness=0, borderwidth=0, yscrollincrement=20, background=self._background)
+        scrollbar = ttk.Scrollbar(body, orient="vertical", command=canvas.yview)
+        canvas.configure(yscrollcommand=scrollbar.set)
+        canvas.pack(side="left", fill="both", expand=True)
+        panel = ttk.Frame(canvas, padding=(10, 2, 10, 8))
+        panel.columnconfigure(0, weight=1)
+        item = canvas.create_window((0, 0), window=panel, anchor="nw")
+
+        def sync(_event=None):
+            height, visible = panel.winfo_reqheight(), canvas.winfo_height()
+            canvas.configure(scrollregion=(0, 0, max(1, canvas.winfo_width()), height))
+            self._schedule_fit()
+            if visible <= 1:
+                return
+            # Hysteresis: a scrollbar that changes the width cannot flip itself back.
+            if height > visible and not scrollbar.winfo_manager():
+                scrollbar.pack(side="right", fill="y", before=canvas)
+            elif height < visible - 24 and scrollbar.winfo_manager():
+                scrollbar.pack_forget()
+                canvas.yview_moveto(0)
+
+        panel.bind("<Configure>", sync, add="+")
+        canvas.bind("<Configure>", lambda event: (canvas.itemconfigure(item, width=event.width), sync()), add="+")
+        self.scroll_canvases.add(canvas)
+        self.form_panels[canvas] = panel
+        self.form_toolbars[canvas] = toolbar
+        return toolbar, canvas, panel
+
+    def _section(self, panel, title, row):
+        frame = self.ttk.Labelframe(panel, text=f" {title} ", padding=(10, 2, 10, 6))
+        frame.grid(row=row, column=0, sticky="ew", pady=(6, 2))
+        frame.columnconfigure(1, weight=1, uniform="field")
+        frame.columnconfigure(3, weight=1, uniform="field")
+        return frame
+
+    def _field(self, mode, parent, key, caption, default="", *, row, column=0, choices=None, editable=False,
+               browse=None, span=False, secret=False):
+        """Label and control in a section grid; ``span`` rows use the full width plus a browse column."""
+        tk, ttk = self.tk, self.ttk
+        variable = tk.StringVar(value=default)
+        self.fields[mode][key] = variable
+        label = ttk.Label(parent, text=caption)
+        label.grid(row=row, column=column, sticky="w", padx=(0, 10) if column == 0 else (18, 10), pady=3)
+        if choices:
+            widget = ttk.Combobox(parent, textvariable=variable, values=list(choices),
+                                  state="normal" if editable else "readonly")
+            self.field_choices[(mode, key)] = None if editable else list(choices)
+        else:
+            widget = ttk.Entry(parent, textvariable=variable, show="●" if secret else "")
+        widget.grid(row=row, column=column + 1, columnspan=3 if span else 1, sticky="ew", pady=3)
+        widgets = [label, widget]
+        if browse:
+            button = ttk.Button(parent, text="选择…", command=lambda: self.browse(variable, browse))
+            button.grid(row=row, column=4, sticky="w", padx=(8, 0), pady=3)
+            widgets.append(button)
+        return widgets
+
+    def _hint(self, parent, variable, row, column=0):
+        label = self.ttk.Label(parent, textvariable=variable, style="Hint.TLabel", wraplength=600)
+        label.grid(row=row, column=column, columnspan=5 - column, sticky="w", pady=(2, 2))
+        parent.bind("<Configure>", lambda event: label.configure(wraplength=max(300, event.width - 40)), add="+")
+        return label
+
+    def _voice_row(self, mode, parent, row, caption):
+        tk, ttk = self.tk, self.ttk
+        widgets = self._field(mode, parent, "voice", caption, voice_label("edge", default_voice("edge")), row=row,
+                              span=True, choices=voice_labels("edge"), editable=True)
+        self.voice_widgets[mode] = widgets[1]
+        button = self.voice_buttons[mode] = ttk.Button(parent, text="刷新音色", command=lambda: self.refresh_voices(mode))
+        button.grid(row=row, column=4, sticky="w", padx=(8, 0), pady=3)
+        self.voice_status[mode] = tk.StringVar(value="常用音色；可刷新在线列表或填写自定义 ID。")
+        self._hint(parent, self.voice_status[mode], row + 1, column=1)
+        self.voice_backends[mode] = "edge"
+        self.fields[mode]["tts"].trace_add("write", lambda *_: self.update_voice_backend(mode))
+        return widgets
+
+    def _more_section(self, mode, panel, row, caption):
+        """Rarely changed settings, collapsed by default and remembered between sessions."""
+        variable = self.more_open[mode] = self.tk.BooleanVar(value=False)
+        self.ttk.Checkbutton(panel, text=caption, variable=variable, command=lambda: self.toggle_more(mode)).grid(
+            row=row, column=0, sticky="w", pady=(8, 0))
+        frame = self.more_sections[mode] = self._section(panel, "更多设置", row + 1)
+        frame.grid_remove()
+        return frame
+
+    def toggle_more(self, mode):
+        frame = self.more_sections[mode]
+        canvas = {"convert": self.convert_canvas, "avatar": self.avatar_canvas, "materials": self.material_canvas}[mode]
+        if not self.more_open[mode].get():
+            frame.grid_remove()
+            return
+        frame.grid()
+        self.window.update_idletasks()
+        # Let the page grow first; scroll only if the window cannot show it all.
+        self._fit_form()
+        self.window.update_idletasks()
+        panel_height = max(1, frame.master.winfo_reqheight())
+        canvas.configure(scrollregion=(0, 0, max(1, canvas.winfo_width()), panel_height))
+        # Bring the expanded settings into view instead of leaving them below the fold.
+        bottom = frame.winfo_y() + frame.winfo_reqheight() + 8
+        if canvas.winfo_height() > 1 and bottom > canvas.canvasy(canvas.winfo_height()):
+            canvas.yview_moveto(max(0.0, (bottom - canvas.winfo_height()) / panel_height))
+
+    def _align_labels(self, sections):
+        """Line up label and control columns across the sections of one page."""
+        font = self.tkfont.nametofont("TkDefaultFont")
+        for column, padding in ((0, 12), (2, 30)):
+            widths = [font.measure(widget.cget("text")) for section in sections
+                      for widget in section.grid_slaves(column=column) if isinstance(widget, self.ttk.Label)
+                      and widget.cget("text") and not str(widget.cget("textvariable"))]
+            if widths:
+                for section in sections:
+                    section.columnconfigure(column, minsize=max(widths) + padding)
+
+    def _install_wheel_routing(self):
+        for sequence in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
+            self.window.bind_all(sequence, self._route_wheel, add="+")
+            # Tk's default makes the wheel change a combobox's value while the
+            # pointer passes over it; here the wheel scrolls the form instead.
+            self.window.bind_class("TCombobox", sequence, self._route_wheel)
+
+    def _route_wheel(self, event):
+        """Scroll the settings form under the pointer, whichever control the pointer is on."""
+        widget = event.widget
+        if isinstance(widget, str):
+            return None
+        canvas = widget
+        while canvas is not None and canvas not in self.scroll_canvases:
+            canvas = getattr(canvas, "master", None)
+        if canvas is None or isinstance(widget, (self.tk.Listbox, self.tk.Text)):
+            return None
+        top, bottom = canvas.yview()
+        if top > 0 or bottom < 1:
+            if event.num in (4, 5):
+                steps = -1 if event.num == 4 else 1
+            else:
+                steps = -max(1, abs(event.delta) // 120) if event.delta > 0 else max(1, abs(event.delta) // 120)
+            canvas.yview_scroll(steps * 3, "units")
+        return "break"
+
+    def build_convert_tab(self):
+        tk, ttk = self.tk, self.ttk
+        mode = "convert"
+        self.fields[mode] = {}
+        toolbar, self.convert_canvas, panel = self._form_tab("PPT 转视频")
+        toolbar.columnconfigure(1, weight=1)
+        self.convert_model_button = ttk.Button(toolbar, text="大模型配置…", command=self.open_model_settings)
+        self.convert_model_button.grid(row=0, column=0, sticky="w", padx=(0, 12))
+        ttk.Label(toolbar, textvariable=self.material_model_info, style="Hint.TLabel").grid(row=0, column=1, sticky="w")
+        self.pron_rules_buttons[mode] = ttk.Button(toolbar, text="配音读法规则…", command=self.open_pron_rules)
+        self.pron_rules_buttons[mode].grid(row=0, column=2, sticky="e", padx=(12, 0))
+        field = lambda *args, **kwargs: self._field(mode, *args, **kwargs)
+
+        io = self._section(panel, "输入与输出", 0)
+        field(io, "input", "输入 PPTX", row=0, span=True, browse="pptx")
+        field(io, "stage", "生成到哪一步", "生成 PPT 和配音视频", row=1, choices=CONVERT_STAGES)
+        ttk.Button(io, text="编辑逐页备注…", command=self.edit_input_notes).grid(
+            row=1, column=2, columnspan=2, sticky="w", padx=(18, 0), pady=3)
+        field(io, "output", "配音视频 MP4", row=2, span=True, browse="save")
+        options = ttk.Frame(io)
+        options.grid(row=3, column=1, columnspan=4, sticky="w", pady=(4, 0))
+        for key, caption, default in [("subtitles", "烧录字幕", True), ("vertical", "竖屏", False),
+                                      ("dry_run", "仅校对备注", False)]:
+            variable = tk.BooleanVar(value=default)
+            self.fields[mode][key] = variable
+            ttk.Checkbutton(options, text=caption, variable=variable).pack(side="left", padx=(0, 18))
+        self.convert_hint = tk.StringVar()
+        self._hint(io, self.convert_hint, row=4)
+
+        speech = self._section(panel, "讲稿与配音", 1)
+        field(speech, "notes_mode", "讲稿处理", "模型生成/完善讲稿", row=0, choices=PPT_NOTES_MODES)
+        field(speech, "notes_words", "每页讲稿字数", "auto", row=0, column=2,
+              choices=["auto", "180", "300", "500", "800"], editable=True)
+        field(speech, "tts", "配音后端", "edge", row=1, choices=["edge", "openai", "cmd", "azure"])
+        field(speech, "speech_speed", "播放语速", "标准语速（1.0 倍）", row=1, column=2, choices=SPEECH_SPEEDS)
+        self._voice_row(mode, speech, 2, "音色（可自定义）")
+        field(speech, "workers", "并发配音数", "1", row=4, choices=["1", "2", "4", "8"])
+
+        avatar = self.convert_avatar_section = self._section(panel, "数字人（添加对口型数字人时使用）", 2)
+        self.convert_avatar_rows = {
+            "avatar_ref": field(avatar, "avatar_ref", "参考照片 / 视频", row=0, span=True, browse="any"),
+            "avatar_pos": field(avatar, "avatar_pos", "数字人位置", "右下角", row=1, choices=MATERIAL_AVATAR_POSITIONS),
+            "avatar_shape": field(avatar, "avatar_shape", "数字人形状", "圆形", row=1, column=2,
+                                  choices=MATERIAL_AVATAR_SHAPES),
+            "avatar_size": field(avatar, "avatar_size", "宽度比例", "0.22", row=2),
+        }
+
+        more = self._more_section(mode, panel, 3, "显示更多设置：中间目录、渲染与编码、术语表、背景音乐、片头片尾")
+        field(more, "build", "中间文件目录", row=0, span=True, browse="dir")
+        field(more, "render", "渲染方式", "powerpoint" if os.name == "nt" else "soffice", row=1,
+              choices=["powerpoint", "soffice"])
+        field(more, "video_encoder", "视频编码", "自动（优先 GPU）", row=1, column=2, choices=VIDEO_ENCODERS)
+        field(more, "cpu_threads", "视频 CPU 线程", "4", row=2, choices=["2", "4", "8"], editable=True)
+        field(more, "pron_map", "术语表 JSON", row=3, span=True, browse="json")
+        field(more, "bgm", "背景音乐", row=4, span=True, browse="audio")
+        field(more, "intro", "片头视频", row=5, span=True, browse="video")
+        field(more, "outro", "片尾视频", row=6, span=True, browse="video")
+        self.fields[mode].update(self.model_fields)
+        self._align_labels([io, speech, avatar, more])
+        self.fields[mode]["stage"].trace_add("write", lambda *_: self.update_convert_mode())
+        self.fields[mode]["dry_run"].trace_add("write", lambda *_: self.update_convert_mode())
+        self.update_convert_mode()
+
+    def build_avatar_tab(self):
+        tk, ttk = self.tk, self.ttk
+        mode = "avatar"
+        self.fields[mode] = {}
+        toolbar, self.avatar_canvas, panel = self._form_tab("数字人画中画")
+        ttk.Label(toolbar, text="给已生成的讲解视频叠加数字人小窗；对口型模式使用原 PPT 的逐页配音。",
+                  style="Hint.TLabel").pack(side="left")
+        rows = self.avatar_rows
+
+        def field(*args, **kwargs):
+            widgets = self._field(mode, *args, **kwargs)
+            rows[args[1]] = widgets
+            return widgets
+
+        io = self._section(panel, "输入与输出", 0)
+        field(io, "input", "输入视频", row=0, span=True, browse="video")
+        field(io, "output", "输出 MP4", row=1, span=True, browse="save")
+        field(io, "build", "PPT 中间文件目录", row=2, span=True, browse="dir")
+
+        driver = self._section(panel, "数字人", 1)
+        field(driver, "driver", "驱动类型", "对口型（MuseTalk）", row=0, choices=AVATAR_DRIVERS)
+        field(driver, "ref", "参考照片 / 视频", row=1, span=True, browse="any")
+        field(driver, "driver_cmd", "驱动命令 / @文件", row=2, span=True)
+        field(driver, "driver_cwd", "驱动工作目录", row=3, span=True, browse="dir")
+        field(driver, "avatar_video", "整段数字人视频", row=4, span=True, browse="video")
+        field(driver, "idle", "待机视频", row=5, span=True, browse="video")
+        field(driver, "shape", "小窗形状", "circle", row=6, choices=["circle", "rounded", "rect"])
+        field(driver, "pos", "默认位置", "br", row=6, column=2, choices=["br", "bl", "tr", "tl"])
+        field(driver, "size", "小窗宽度比例", "0.22", row=7)
+        self.avatar_hint = tk.StringVar()
+        self._hint(driver, self.avatar_hint, row=8)
+
+        more = self._more_section(mode, panel, 2, "显示更多设置：视频编码与 CPU 线程")
+        field(more, "video_encoder", "视频编码", "自动（优先 GPU）", row=0, choices=VIDEO_ENCODERS)
+        field(more, "cpu_threads", "视频 CPU 线程", "4", row=0, column=2, choices=["2", "4", "8"], editable=True)
+        self._align_labels([io, driver, more])
+        self.fields[mode]["driver"].trace_add("write", lambda *_: self.update_avatar_mode())
+        self.update_avatar_mode()
 
     def mode(self):
         return ("convert", "avatar", "materials")[self.tabs.index(self.tabs.select())]
+
+    def preferences(self):
+        state = self.window.state()
+        return {
+            "version": 1,
+            "tab": self.mode(),
+            "zoomed": state == "zoomed",
+            "size": [self.window.winfo_width(), self.window.winfo_height()] if state == "normal" else None,
+            "more": {mode: variable.get() for mode, variable in self.more_open.items()},
+            "fields": {mode: {key: self.fields[mode][key].get() for key in keys if key in self.fields[mode]}
+                       for mode, keys in PERSISTED_FIELDS.items()},
+        }
+
+    def apply_preferences(self, data):
+        """Restore remembered choices; unknown keys and stale or invalid values are ignored."""
+        if not isinstance(data, dict):
+            return
+        for mode, saved in (data.get("fields") or {}).items():
+            if mode not in PERSISTED_FIELDS or not isinstance(saved, dict):
+                continue
+            # Order matters: a backend change resets its voice, so set the voice afterwards.
+            for key in PERSISTED_FIELDS[mode]:
+                value, variable = saved.get(key), self.fields[mode].get(key)
+                if variable is None or key not in saved:
+                    continue
+                if isinstance(variable, self.tk.BooleanVar):
+                    if isinstance(value, bool):
+                        variable.set(value)
+                    continue
+                choices = self.field_choices.get((mode, key))
+                if isinstance(value, str) and len(value) <= 4000 and (choices is None or value in choices):
+                    variable.set(value)
+        for mode, opened in (data.get("more") or {}).items():
+            if mode in self.more_open and isinstance(opened, bool):
+                self.more_open[mode].set(opened)
+                self.toggle_more(mode)
+        size = data.get("size")
+        if (isinstance(size, list) and len(size) == 2 and all(isinstance(value, int) for value in size)
+                and size[0] >= 600 and size[1] >= 400):
+            width = min(size[0], self.window.winfo_screenwidth())
+            height = min(size[1], self.window.winfo_screenheight() - 60)
+            self.window.geometry(f"{width}x{height}+{max(0, (self.window.winfo_screenwidth() - width) // 2)}+"
+                                 f"{max(0, (self.window.winfo_screenheight() - height - 60) // 2)}")
+        if data.get("zoomed") is True and os.name == "nt":
+            self.window.state("zoomed")
+        if data.get("tab") in ("convert", "avatar", "materials"):
+            self.tabs.select(("convert", "avatar", "materials").index(data["tab"]))
+
+    def load_preferences(self, path=GUI_PREFERENCES_PATH):
+        self.preferences_path = Path(path)
+        try:
+            data = json.loads(self.preferences_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return
+        try:
+            self.apply_preferences(data)
+        except (self.tk.TclError, TypeError, ValueError, AttributeError):
+            pass
+
+    def save_preferences(self):
+        if self.preferences_path is None:
+            return
+        try:
+            self.preferences_path.parent.mkdir(parents=True, exist_ok=True)
+            temporary = self.preferences_path.with_name(self.preferences_path.name + ".tmp")
+            temporary.write_text(json.dumps(self.preferences(), ensure_ascii=False, indent=2), encoding="utf-8")
+            os.replace(temporary, self.preferences_path)
+        except (OSError, self.tk.TclError):
+            pass
 
     def init_model_fields(self):
         from authoring.settings import DEFAULT_CONFIG_PATH, load_public_settings
@@ -627,132 +974,76 @@ class DesktopApp:
 
     def build_materials_tab(self):
         tk, ttk = self.tk, self.ttk
-        frame = ttk.Frame(self.tabs)
-        self.tabs.add(frame, text="资料生成 PPT / 视频")
-        values = self.fields["materials"] = dict(self.model_fields)
-        header = self.material_model_panel = ttk.Frame(frame, padding=(12, 8))
-        header.pack(side="top", fill="x")
-        controls = ttk.Frame(header)
-        controls.pack(fill="x")
-        self.model_config_button = ttk.Button(controls, text="大模型配置…", width=18, command=self.open_model_settings)
+        mode = "materials"
+        values = self.fields[mode] = dict(self.model_fields)
+        toolbar, self.material_canvas, panel = self._form_tab("资料生成 PPT / 视频")
+        self.material_model_panel = toolbar
+        self.model_config_button = ttk.Button(toolbar, text="大模型配置…", command=self.open_model_settings)
         self.model_config_button.pack(side="left")
-        self.pron_rules_buttons["materials"] = ttk.Button(controls, text="配音读法规则…", command=self.open_pron_rules)
-        self.pron_rules_buttons["materials"].pack(side="left", padx=(10, 0))
-        ttk.Label(controls, text="与“PPT 转视频”共用本项目已保存的模型配置").pack(side="left", padx=12)
-        ttk.Label(header, textvariable=self.material_model_info, foreground="#4b5563", wraplength=780).pack(
-            anchor="w", pady=(5, 0))
-        canvas = tk.Canvas(frame, height=390, highlightthickness=0)
-        scroll = ttk.Scrollbar(frame, orient="vertical", command=canvas.yview)
-        canvas.configure(yscrollcommand=scroll.set)
-        scroll.pack(side="right", fill="y")
-        canvas.pack(side="left", fill="both", expand=True)
-        panel = ttk.Frame(canvas, padding=12)
-        panel.columnconfigure(1, weight=1)
-        interior = canvas.create_window((0, 0), window=panel, anchor="nw")
-        panel.bind("<Configure>", lambda _: canvas.configure(scrollregion=canvas.bbox("all")))
-        canvas.bind("<Configure>", lambda event: canvas.itemconfigure(interior, width=event.width))
-        def wheel(event):
-            canvas.yview_scroll(-int(event.delta / 120), "units")
-        # Bind locally, avoiding global mouse-wheel changes in existing tabs.
-        canvas.bind("<MouseWheel>", wheel)
-        panel.bind("<MouseWheel>", wheel)
-        self.material_canvas = canvas
+        self.pron_rules_buttons[mode] = ttk.Button(toolbar, text="配音读法规则…", command=self.open_pron_rules)
+        self.pron_rules_buttons[mode].pack(side="right")
+        ttk.Label(toolbar, textvariable=self.material_model_info, style="Hint.TLabel").pack(side="left", padx=12)
+        rows = self.material_rows = {}
+
+        def field(*args, **kwargs):
+            widgets = self._field(mode, *args, **kwargs)
+            rows[args[1]] = widgets
+            return widgets
+
+        io = self._section(panel, "资料与输出", 0)
         values["input"] = tk.StringVar()
-        ttk.Label(panel, text="输入资料（可多选）", width=18).grid(row=0, column=0, sticky="nw", pady=3)
-        self.material_list = tk.Listbox(panel, height=3, selectmode="extended", exportselection=False)
-        self.material_list.grid(row=0, column=1, sticky="ew", padx=(0, 8), pady=3)
-        source_buttons = ttk.Frame(panel)
-        source_buttons.grid(row=0, column=2, sticky="n")
-        ttk.Button(source_buttons, text="添加…", command=self.add_material_sources).pack()
-        ttk.Button(source_buttons, text="移除", command=self.remove_material_sources).pack(pady=(4, 0))
+        ttk.Label(io, text="输入资料（可多选）").grid(row=0, column=0, sticky="nw", padx=(0, 10), pady=3)
+        self.material_list = tk.Listbox(io, height=3, selectmode="extended", exportselection=False)
+        self.material_list.grid(row=0, column=1, columnspan=3, sticky="ew", pady=3)
+        source_buttons = ttk.Frame(io)
+        source_buttons.grid(row=0, column=4, sticky="nw", padx=(8, 0), pady=3)
+        ttk.Button(source_buttons, text="添加…", command=self.add_material_sources).pack(fill="x")
+        ttk.Button(source_buttons, text="移除", command=self.remove_material_sources).pack(fill="x", pady=(4, 0))
         values["input"].trace_add("write", lambda *_: self.refresh_material_sources())
-        row = 1
-        self.material_rows = {}
-
-        def field(key, caption, default="", choices=None, browse=None, target=None, target_row=None, secret=False):
-            nonlocal row
-            parent = target or panel
-            position = row if target_row is None else target_row
-            variable = tk.StringVar(value=default)
-            values[key] = variable
-            label = ttk.Label(parent, text=caption, width=18)
-            label.grid(row=position, column=0, sticky="w", pady=3)
-            widget = ttk.Combobox(parent, textvariable=variable, values=choices, state="normal" if key == "voice" else "readonly") if choices else ttk.Entry(parent, textvariable=variable, show="●" if secret else "")
-            widget.grid(row=position, column=1, sticky="ew", padx=(0, 8), pady=3)
-            widgets = [label, widget]
-            if browse:
-                button = ttk.Button(parent, text="选择…", command=lambda: self.browse(variable, browse))
-                button.grid(row=position, column=2)
-                widgets.append(button)
-            self.material_rows[key] = widgets
-            if key == "voice":
-                self.voice_widgets["materials"] = widget
-                button = self.voice_buttons["materials"] = ttk.Button(parent, text="刷新音色", command=lambda: self.refresh_voices("materials"))
-                button.grid(row=position, column=2)
-            if target_row is None:
-                row += 1
-
-        field("output", "输出 PPTX", browse="save_pptx")
-        ttk.Label(panel, text="留空按大纲标题自动命名，重名自动编号", foreground="#4b5563").grid(
-            row=row, column=1, sticky="w", pady=(0, 4))
-        row += 1
-        field("stage", "生成到哪一步", "生成 PPT 和配音视频", list(MATERIAL_STAGES))
-        field("tts", "配音后端", "edge", ["edge", "openai", "cmd", "azure"])
-        field("speech_speed", "播放语速", "标准语速（1.0 倍）", list(SPEECH_SPEEDS))
-        field("voice", "配音音色（可自定义）", voice_label("edge", default_voice("edge")), voice_labels("edge"))
-        self.voice_status["materials"] = tk.StringVar(value="常用音色；可刷新在线列表或填写自定义 ID。")
-        ttk.Label(panel, textvariable=self.voice_status["materials"], foreground="#4b5563", wraplength=600).grid(
-            row=row, column=1, columnspan=2, sticky="w")
-        row += 1
-        self.voice_backends["materials"] = "edge"
-        values["tts"].trace_add("write", lambda *_: self.update_voice_backend("materials"))
-        field("avatar_ref", "数字人参考素材", browse="any")
-        field("avatar_pos", "数字人位置", "右下角", list(MATERIAL_AVATAR_POSITIONS))
-        field("avatar_size", "数字人宽度比例", "0.22")
-        field("avatar_shape", "数字人形状", "圆形", list(MATERIAL_AVATAR_SHAPES))
-        field("topic", "PPT 主题（可留空）")
-        field("slides_mode", "页数模式", "按内容自动决定", list(MATERIAL_PAGE_MODES))
-        field("slides", "总页数", "10")
-        values["outline_detail"] = tk.StringVar(value="详细教学")
-        detail_label = ttk.Label(panel, text="讲解细度", width=18)
-        detail_label.grid(row=row, column=0, sticky="w", pady=3)
-        self.material_detail_button, self.material_detail_menu = build_outline_detail_control(panel, values["outline_detail"])
-        self.material_detail_button.grid(row=row, column=1, sticky="w", pady=3)
-        row += 1
-        field("notes_mode", "讲稿长度模式", "指定字数", list(MATERIAL_NOTES_MODES))
-        field("notes_words", "每页讲稿字数", "300")
-        field("visuals", "图文示意图", "自动生成", list(MATERIAL_VISUALS))
-        field("template", "PPT 模板", DEFAULT_TEMPLATE, browse="template")
+        field(io, "output", "输出 PPTX（可留空）", row=1, span=True, browse="save_pptx")
+        field(io, "stage", "生成到哪一步", "生成 PPT 和配音视频", row=2, choices=MATERIAL_STAGES)
+        values["ocr"] = tk.BooleanVar(value=True)
+        ttk.Checkbutton(io, text="图片 / 扫描 PDF 自动 OCR", variable=values["ocr"]).grid(
+            row=2, column=2, columnspan=2, sticky="w", padx=(18, 0), pady=3)
         self.material_hint = tk.StringVar()
-        ttk.Label(panel, textvariable=self.material_hint, foreground="#4b5563", wraplength=650).grid(
-            row=row, column=0, columnspan=3, sticky="w", pady=(5, 5))
-        row += 1
-        options = ttk.Frame(panel)
-        options.grid(row=row, column=0, columnspan=3, sticky="w", pady=3)
-        row += 1
-        for key, caption, default in [("ocr", "图片 / 扫描 PDF 自动 OCR", True)]:
-            variable = tk.BooleanVar(value=default)
-            values[key] = variable
-            ttk.Checkbutton(options, text=caption, variable=variable).pack(side="left", padx=(0, 12))
-        self.material_settings_open = tk.BooleanVar(value=False)
-        ttk.Checkbutton(panel, text="展开资料和渲染设置", variable=self.material_settings_open,
-                        command=self.toggle_material_settings).grid(row=row, column=0, columnspan=3, sticky="w", pady=3)
-        row += 1
-        settings = self.material_settings = ttk.Frame(panel)
-        settings.columnconfigure(1, weight=1)
-        settings.grid(row=row, column=0, columnspan=3, sticky="ew")
-        advanced_fields = [
-            ("audience", "目标受众", "", None, None),
-            ("requirements", "额外生成要求", "", None, None),
-            ("build", "生成工作目录", "", None, "dir"),
-            ("outline", "已编辑的大纲 JSON", "", None, "json"),
-            ("render", "视频渲染方式", "powerpoint" if os.name == "nt" else "soffice", ["powerpoint", "soffice"], None),
-            ("video_encoder", "视频编码", "自动（优先 GPU）", list(VIDEO_ENCODERS), None),
-            ("cpu_threads", "视频 CPU 线程", "4", None, None),
-        ]
-        for index, (key, caption, default, choices, browse) in enumerate(advanced_fields):
-            field(key, caption, default, choices, browse, target=settings, target_row=index, secret=key == "api_key")
-        settings.grid_remove()
+        self._hint(io, self.material_hint, row=3)
+
+        speech = self._section(panel, "配音", 1)
+        field(speech, "tts", "配音后端", "edge", row=0, choices=["edge", "openai", "cmd", "azure"])
+        field(speech, "speech_speed", "播放语速", "标准语速（1.0 倍）", row=0, column=2, choices=SPEECH_SPEEDS)
+        rows["voice"] = self._voice_row(mode, speech, 1, "配音音色（可自定义）")
+
+        avatar = self.material_avatar_section = self._section(panel, "数字人（生成视频并添加对口型数字人时使用）", 2)
+        field(avatar, "avatar_ref", "数字人参考素材", row=0, span=True, browse="any")
+        field(avatar, "avatar_pos", "数字人位置", "右下角", row=1, choices=MATERIAL_AVATAR_POSITIONS)
+        field(avatar, "avatar_shape", "数字人形状", "圆形", row=1, column=2, choices=MATERIAL_AVATAR_SHAPES)
+        field(avatar, "avatar_size", "数字人宽度比例", "0.22", row=2)
+
+        plan = self._section(panel, "内容规划", 3)
+        field(plan, "topic", "PPT 主题（可留空）", row=0, span=True)
+        field(plan, "slides_mode", "页数模式", "按内容自动决定", row=1, choices=MATERIAL_PAGE_MODES)
+        field(plan, "slides", "总页数", "10", row=1, column=2)
+        field(plan, "notes_mode", "讲稿长度模式", "指定字数", row=2, choices=MATERIAL_NOTES_MODES)
+        field(plan, "notes_words", "每页讲稿字数", "300", row=2, column=2)
+        values["outline_detail"] = tk.StringVar(value="详细教学")
+        self.field_choices[(mode, "outline_detail")] = list(MATERIAL_OUTLINE_DETAILS)
+        ttk.Label(plan, text="讲解细度").grid(row=3, column=0, sticky="w", padx=(0, 10), pady=3)
+        self.material_detail_button, self.material_detail_menu = build_outline_detail_control(plan, values["outline_detail"])
+        self.material_detail_button.grid(row=3, column=1, sticky="w", pady=3)
+        field(plan, "visuals", "图文示意图", "自动生成", row=3, column=2, choices=MATERIAL_VISUALS)
+        field(plan, "template", "PPT 模板", DEFAULT_TEMPLATE, row=4, span=True, browse="template")
+
+        settings = self._more_section(mode, panel, 4, "显示更多设置：受众与额外要求、工作目录、已编辑大纲、渲染与编码")
+        self.material_settings_open, self.material_settings = self.more_open[mode], settings
+        field(settings, "audience", "目标受众", row=0, span=True)
+        field(settings, "requirements", "额外生成要求", row=1, span=True)
+        field(settings, "build", "生成工作目录", row=2, span=True, browse="dir")
+        field(settings, "outline", "已编辑的大纲 JSON", row=3, span=True, browse="json")
+        field(settings, "render", "视频渲染方式", "powerpoint" if os.name == "nt" else "soffice", row=4,
+              choices=["powerpoint", "soffice"])
+        field(settings, "video_encoder", "视频编码", "自动（优先 GPU）", row=4, column=2, choices=VIDEO_ENCODERS)
+        field(settings, "cpu_threads", "视频 CPU 线程", "4", row=5)
+        self._align_labels([io, speech, avatar, plan, settings])
         values["stage"].trace_add("write", lambda *_: self.update_material_mode())
         values["slides_mode"].trace_add("write", lambda *_: self.update_material_page_mode())
         values["notes_mode"].trace_add("write", lambda *_: self.update_material_notes_mode())
@@ -892,20 +1183,20 @@ class DesktopApp:
         self.fields["materials"]["input"].set("\n".join(path for index, path in enumerate(current) if index not in selected))
 
     def toggle_material_settings(self):
-        self.material_settings.grid() if self.material_settings_open.get() else self.material_settings.grid_remove()
-        self.window.update_idletasks()
-        self.material_canvas.configure(scrollregion=self.material_canvas.bbox("all"))
+        self.toggle_more("materials")
 
     def update_material_mode(self):
         stage = material_stage(self.fields["materials"]["stage"].get())
+        self.material_avatar_section.grid() if stage == "avatar" else self.material_avatar_section.grid_remove()
         for key in ("avatar_ref", "avatar_pos", "avatar_size", "avatar_shape"):
             for widget in self.material_rows[key]:
                 widget.grid() if stage == "avatar" else widget.grid_remove()
+        naming = "输出 PPTX 留空时按大纲标题自动命名，重名自动编号。"
         self.material_hint.set({
-            "outline": "先从资料生成 outline.json；可以编辑后在展开设置中选入，再生成 PPT。",
-            "ppt": "按资料生成大纲、模板页面和详细 Notes，输出可编辑 PPTX。",
-            "video": "按资料生成大纲、模板 PPT 和 Notes，再自动配音并输出视频。",
-            "avatar": "完成 PPT、配音视频后，按每页配音生成同步口型并叠加数字人。宽度比例 0.22 表示画面宽度的 22%。",
+            "outline": "先从资料生成 outline.json；编辑后可在“更多设置”中选入，再生成 PPT。",
+            "ppt": "按资料生成大纲、模板页面和详细 Notes，输出可编辑 PPTX。" + naming,
+            "video": "按资料生成大纲、模板 PPT 和 Notes，再自动配音并输出视频。" + naming,
+            "avatar": "完成 PPT、配音视频后，按每页配音生成同步口型并叠加数字人；宽度比例 0.22 表示画面宽度的 22%。" + naming,
         }[stage])
 
     def update_material_page_mode(self):
@@ -973,6 +1264,7 @@ class DesktopApp:
         values = self.fields["convert"]
         review = values["dry_run"].get()
         with_avatar = convert_stage(values["stage"].get()) == "avatar" and not review
+        self.convert_avatar_section.grid() if with_avatar else self.convert_avatar_section.grid_remove()
         for widgets in self.convert_avatar_rows.values():
             for widget in widgets:
                 widget.grid() if with_avatar else widget.grid_remove()
@@ -1046,6 +1338,7 @@ class DesktopApp:
         self.import_button.configure(state="disabled")
         self.stop_button.configure(state="normal")
         self.status.set("运行中")
+        self.save_preferences()
         self.append("\n开始任务…\n")
         self.cancel_event.clear()
         with self.process_lock:
@@ -1124,7 +1417,7 @@ class DesktopApp:
                     self.finish_task(value)
         except queue.Empty:
             pass
-        self.window.after(100, self.poll)
+        self._poll_job = self.window.after(100, self.poll)
 
     def finish_task(self, code):
         """Called only by Tk poll(), after the worker has joined the child process."""
@@ -1259,6 +1552,7 @@ class DesktopApp:
         threading.Thread(target=terminate, daemon=False).start()
 
     def close(self):
+        self.save_preferences()
         self.closed = True
         self.stop()
         # A worker inside Popen must publish/cancel its child before interpreter exit.
@@ -1363,6 +1657,7 @@ def main(argv=None):
     args = parser.parse_args(argv)
     window = tk.Tk()
     app = DesktopApp(window)
+    app.load_preferences()
     if args.input:
         try:
             mode, path = startup_file(args.input)

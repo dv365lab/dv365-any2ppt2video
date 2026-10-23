@@ -9,6 +9,7 @@ from __future__ import annotations
 from copy import deepcopy
 from dataclasses import dataclass
 from html import escape
+import json
 import os
 from pathlib import Path
 import re
@@ -25,6 +26,7 @@ from pptx.util import Inches, Pt
 
 from .templates import (BUILTIN_TEMPLATES, content_shapes, inspect_template,
                         is_xhs_template, open_template, select_exemplar)
+from .text_metrics import TextMeasure, missing_fonts, shape_measure
 from .visuals import draw_visual, validate_visual
 
 
@@ -85,19 +87,23 @@ def _units(text):
     return sum(1.0 if unicodedata.east_asian_width(c) in "WF" else 0.56 for c in text)
 
 
-def _wrap(text, width, size):
-    """Conservative Unicode-aware wrapping; never deletes or truncates copy."""
+def _wrap(text, width, size, measure=_units):
+    """Conservative Unicode-aware wrapping; never deletes or truncates copy.
+
+    ``measure`` returns a string's advance in em; by default the historical
+    estimate, otherwise the face actually used by the text box.
+    """
     maximum = width / size
     rows = []
     for paragraph in str(text).split("\n"):
         line = ""
         for token in re.findall(r"[A-Za-z0-9_./:+-]+|[^A-Za-z0-9_./:+-]", paragraph):
-            if line and _units(line + token) > maximum:
+            if line and measure(line + token) > maximum:
                 rows.append(line.rstrip())
                 line = ""
-            if _units(token) > maximum:
+            if measure(token) > maximum:
                 for char in token:
-                    if line and _units(line + char) > maximum:
+                    if line and measure(line + char) > maximum:
                         rows.append(line)
                         line = ""
                     line += char
@@ -135,10 +141,14 @@ def _set_text(shape, paragraphs, *, label, size=None):
     rpr = original.find("{http://schemas.openxmlformats.org/drawingml/2006/main}r/{http://schemas.openxmlformats.org/drawingml/2006/main}rPr")
     properties = original.find("{http://schemas.openxmlformats.org/drawingml/2006/main}pPr")
     indent = max(0, int(properties.get("marL", "0")) / 12700) if properties is not None else 0
-    required = sum(max(1, len(_wrap(p, max(width - indent, 1), font_size))) * line_height + before for p in paragraphs)
+    measure = shape_measure(shape, rpr)
+    line_counts = [max(1, len(_wrap(p, max(width - indent, 1), font_size, measure))) for p in paragraphs]
+    required = sum(count * line_height + before for count in line_counts)
     required += max(0, len(paragraphs) - 1) * after
     if any(paragraphs) and required > height + font_size * .15:
-        raise ValueError(f"{label} 内容放不下模板文本框，请缩短页面文字或拆分页面（讲解细节可保留在 Notes）")
+        basis = f"按模板字体 {measure.latin} 实测" if measure.measured else "按估算"
+        raise ValueError(f"{label} 内容放不下模板文本框（{basis}需 {sum(line_counts)} 行、约 {required:.0f}pt，"
+                         f"文本框高约 {height:.0f}pt），请缩短页面文字或拆分页面（讲解细节可保留在 Notes）")
     for child in list(frame._txBody):
         if child.tag.endswith("}p"):
             frame._txBody.remove(child)
@@ -296,6 +306,10 @@ class TextBlock:
     color: str
     bold: bool = False
 
+    def lines(self):
+        # Built-in presets and their SVG projects set every block in Microsoft YaHei.
+        return _wrap(self.text, self.width, self.size, TextMeasure("Microsoft YaHei", "Microsoft YaHei", self.bold))
+
 
 def _blocks(item, index, theme):
     foreground, accent, muted = ("F7F9FC", "70D8DF", "C1CBD8") if theme == "dark" else ("202936", "146B82", "4E5968")
@@ -321,7 +335,7 @@ def _blocks(item, index, theme):
                 blocks.append(TextBlock(f"{j + 1:02d}  {bullet}", 80, 255 + j * 78, 1120, 70, 28, muted))
     blocks.append(TextBlock(f"{index:02d}", 1160, 668, 55, 26, 16, muted))
     for block in blocks:
-        lines = _wrap(block.text, block.width, block.size)
+        lines = block.lines()
         if len(lines) * block.size * 1.25 > block.height + .01 or block.y + block.height > 705:
             raise ValueError(f"第 {index} 页内容过长，请拆分页面或将详细说明移到 Notes：{block.text[:25]}")
     return blocks
@@ -347,7 +361,7 @@ def build_svg_project(slides, build, template=None, assets=None):
                  f'<rect id="page-background" data-pptx-role="background" x="0" y="0" width="1280" height="720" fill="#{background}"/>']
         for number, block in enumerate(blocks):
             parts.append(f'<g id="text-{number}" data-pptx-bounds="{block.x} {block.y} {block.width} {block.height}">')
-            lines = _wrap(block.text, block.width, block.size)
+            lines = block.lines()
             spans = escape(lines[0]) if lines else ""
             for line in lines[1:]:
                 spans += f'<tspan x="{block.x}" dy="{block.size * 1.25}">{escape(line)}</tspan>'
@@ -376,7 +390,7 @@ def _build_builtin(slides, theme, assets=None):
             frame = shape.text_frame
             frame.margin_left = frame.margin_right = frame.margin_top = frame.margin_bottom = 0
             frame.word_wrap = False
-            for j, line in enumerate(_wrap(block.text, block.width, block.size)):
+            for j, line in enumerate(block.lines()):
                 paragraph = frame.paragraphs[0] if j == 0 else frame.add_paragraph()
                 paragraph.text = line
                 paragraph.font.name = "Microsoft YaHei"
@@ -427,15 +441,59 @@ def _master_export(slides, output, template, master_root, build, assets=None):
     subprocess.run(export_command(master_root, project, output, quick=True), check=True, timeout=1800, env=env)
     if not output.is_file():
         raise RuntimeError("PPT Master 未生成 PPTX")
+    # PPT Master renders notes/*.md as Markdown: it strips "#" from comment and
+    # provenance lines (making them spoken), drops "__" from identifiers such as
+    # __init__, and bullets "- " lines. Notes here are TTS plain text with
+    # control tags, so restore them verbatim, as the other routes write them.
+    deck = Presentation(output)
+    if len(deck.slides) != len(slides):
+        raise RuntimeError("PPT Master 导出的页数与页面数据不一致")
+    for page, item in zip(deck.slides, slides):
+        page.notes_slide.notes_text_frame.text = _notes(item)
+    deck.save(output)
 
 
-def render_deck(slides, output, *, template=None, master_root=None, build=None, assets=None, document_title=None):
+_DELIVERY_CHECK = Path(__file__).resolve().parents[1] / "skills/ppt-master/scripts/pptx_delivery_check.py"
+
+
+def _delivery_check(path, notify):
+    """PPT Master's read-only package audit of the finished file, isolated in a subprocess.
+
+    Structural errors (corrupt ZIP, missing or duplicate parts, broken
+    relationships) block publication. PPT Master's font advisory compares names
+    with a static list; installed fonts are checked separately instead.
+    """
+    if not _DELIVERY_CHECK.is_file():
+        notify("未找到 PPT Master 交付检查脚本，跳过 PPTX 结构检查")
+        return None
+    env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1", PYTHONIOENCODING="utf-8")
+    try:
+        completed = subprocess.run([sys.executable, str(_DELIVERY_CHECK), str(path)], capture_output=True,
+                                   timeout=300, env=env)
+        report = json.loads(completed.stdout.decode("utf-8"))
+    except (OSError, subprocess.SubprocessError, ValueError, UnicodeDecodeError):
+        notify("PPT Master 交付检查未能运行，本次未检查 PPTX 结构")
+        return None
+    if report.get("status") == "failed":
+        problems = "；".join(f"{issue.get('code')}: {issue.get('message')}" for issue in report.get("errors", [])[:5])
+        raise RuntimeError("生成的 PPTX 未通过 PPT Master 结构检查，未覆盖原有文件：" + problems)
+    for issue in report.get("advisories", []):
+        if issue.get("code") != "font_portability":
+            notify(f"PPTX 交付提示（{issue.get('code')}）：{issue.get('message')}")
+    return report
+
+
+def render_deck(slides, output, *, template=None, master_root=None, build=None, assets=None, document_title=None,
+                progress=None):
     """Atomically publish a PPTX. Failed validation leaves any old output intact.
 
     A supplied PPTX/POTX selects native template filling. A built-in preset plus
     master_root selects the real PPT Master checker/exporter, with no fallback
     when its gate fails. Without master_root the built-in native renderer runs.
+    Every route then passes PPT Master's package audit and an installed-font
+    check before the file is published.
     """
+    notify = progress or (lambda message: None)
     assets = assets or {}
     slides = _normalize(slides, assets)
     document_title = slides[0]["title"] if document_title is None else document_title
@@ -460,7 +518,16 @@ def render_deck(slides, output, *, template=None, master_root=None, build=None, 
         deck = Presentation(temporary)
         if len(deck.slides) != len(slides) or any(not page.notes_slide.notes_text_frame.text.strip() for page in deck.slides):
             raise RuntimeError("生成 PPTX 的页数或 Notes 校验失败")
+        missing = missing_fonts(deck)
+        for family, pages in missing.items():
+            notify(f"字体未安装：{family}（第 {'、'.join(map(str, pages))} 页使用）。PowerPoint 会用其他字体代替，"
+                   "成片字形与宽度可能不同，该字体的文字按估算校验容量")
         deck.core_properties.title = document_title.strip()
         deck.save(temporary)
+        report = _delivery_check(temporary, notify)
+        if build is not None:
+            Path(build).mkdir(parents=True, exist_ok=True)
+            (Path(build) / "deck_quality.json").write_text(json.dumps(
+                {"missing_fonts": missing, "delivery_check": report}, ensure_ascii=False, indent=2), encoding="utf-8")
         os.replace(temporary, output)
     return output

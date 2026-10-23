@@ -168,7 +168,9 @@ def _node(slide, node, box):
         if needed <= h + .005:
             break
     else:
-        raise ValueError(f"图示节点说明过长，无法完整容纳：{node['label']}")
+        raise ValueError(f"图示节点说明过长，无法完整容纳：{node['label']}（节点可用高度 {h:.2f} 英寸，"
+                         f"最小字号仍需 {needed:.2f} 英寸）。若说明已经很短，原因是同一列并列节点过多、"
+                         "每个节点分到的高度不足：减少并列节点或拆页，节点细节可移到 caption 或 Notes")
     style = {"line_height_factor": leading, "vertical_margin": margin}
     if node.get("detail"):
         _shape_text(shape, "", size=14)
@@ -270,7 +272,163 @@ def _architecture_levels(visual):
     return levels
 
 
-def _draw_visual(slide, visual, box, assets=None, *, route_branches=False):
+def _default_snake(visual):
+    nodes, edges = visual["nodes"], visual["edges"]
+    ordered_chain = len(edges) == len(nodes) - 1 and all(
+        edge["from"] == nodes[i]["id"] and edge["to"] == nodes[i + 1]["id"] for i, edge in enumerate(edges))
+    return visual["kind"] == "flow" and (ordered_chain or max(_architecture_levels(visual).values()) >= 4)
+
+
+def _snake_cells(count):
+    rows = 1 if count <= 4 else 2
+    columns = math.ceil(count / rows)
+    return [(0, index) if index < columns else (1, columns - 1 - index % columns) for index in range(count)]
+
+
+def _snake_orders(visual, limit=3):
+    """Rank node orders so connected nodes sit next to each other on the snake.
+
+    The snake places nodes by sequence, not by relation. A branch-and-merge
+    graph in source order can put an unrelated node between two connected
+    ones; any straight wire then runs through it. Only placement changes here;
+    every node, edge and label is drawn and checked as before.
+    """
+    from itertools import permutations
+    original = [node["id"] for node in visual["nodes"]]
+    cells = _snake_cells(len(original))
+    def cost(order):
+        cell = dict(zip(order, cells))
+        index = {identifier: position for position, identifier in enumerate(order)}
+        skips = sum(cell[e["from"]][0] == cell[e["to"]][0] and abs(cell[e["from"]][1] - cell[e["to"]][1]) > 1
+                    for e in visual["edges"])
+        backward = sum(index[e["from"]] > index[e["to"]] for e in visual["edges"])
+        moved = sum(index[a] > index[b] for i, a in enumerate(original) for b in original[i + 1:])
+        return skips, backward, moved
+    return [list(order) for order in sorted(permutations(original), key=cost)[:limit]]
+
+
+def _tree_rows(visual):
+    """Rows of a top-down tree, or None when the graph is not a tree between adjacent levels.
+
+    A hub with many children stacks them in one column of the left-to-right
+    layout; five detailed children cannot share a 2–3 inch column at any
+    detail length. Spreading each level across the width fits them instead.
+    """
+    nodes, levels = visual["nodes"], _architecture_levels(visual)
+    depth = max(levels.values()) + 1
+    if not 2 <= depth <= 3:
+        return None
+    pairs, parent = set(), {}
+    for edge in visual["edges"]:
+        pair = frozenset((edge["from"], edge["to"]))
+        upper, lower = sorted((edge["from"], edge["to"]), key=lambda identifier: levels[identifier])
+        if pair in pairs or levels[lower] - levels[upper] != 1 or parent.setdefault(lower, upper) != upper:
+            return None
+        pairs.add(pair)
+    if any(levels[node["id"]] and node["id"] not in parent for node in nodes):
+        return None
+    rows = [[node["id"] for node in nodes if levels[node["id"]] == 0]]
+    for level in range(1, depth):
+        order = {identifier: position for position, identifier in enumerate(rows[-1])}
+        rows.append(sorted((node["id"] for node in nodes if levels[node["id"]] == level),
+                           key=lambda identifier: order[parent[identifier]]))
+    return rows, parent
+
+
+def _draw_tree(slide, visual, box):
+    """Parents above children; each wire drops from a shared bus into its child."""
+    shape = _tree_rows(visual)
+    if shape is None:
+        raise ValueError("图示不是逐层树状结构，无法自上而下排布")
+    rows, parent = shape
+    x, y, w, h = box
+    nodes = {node["id"]: node for node in visual["nodes"]}
+    gap = .2
+    widths = [min(2.8, (w - gap * (len(row) - 1)) / len(row)) for row in rows]
+    heights = [max(.6, max(_node_height(nodes[identifier], width) for identifier in row))
+               for row, width in zip(rows, widths)]
+    label_widths = {identifier: max(.6, widths[level] / 2 - .08)
+                    for level, row in enumerate(rows) for identifier in row}
+    edges_into = {}
+    for edge in visual["edges"]:
+        lower = edge["to"] if parent.get(edge["to"]) == edge["from"] else edge["from"]
+        edges_into[lower] = edge
+    bands = [.12 + max(len(_lines(edges_into[child]["label"], label_widths[child] - .12, 10)) * 11 / 72 + .035
+                       for child in rows[level + 1]) + .14
+             for level in range(len(rows) - 1)]
+    total = sum(heights) + sum(bands)
+    if total > h + 1e-6:
+        raise ValueError("图示层级与节点说明在上下排布中仍放不下，请减少层级或拆页，完整事实保留在 Notes")
+    centers = {}
+    bottom = rows[-1]
+    span = len(bottom) * widths[-1] + (len(bottom) - 1) * gap
+    for position, identifier in enumerate(bottom):
+        centers[identifier] = x + (w - span) / 2 + widths[-1] / 2 + position * (widths[-1] + gap)
+    for level in range(len(rows) - 2, -1, -1):
+        previous = None
+        for identifier in rows[level]:
+            children = [centers[child] for child in rows[level + 1] if parent[child] == identifier]
+            desired = (min(children) + max(children)) / 2 if children else (
+                previous + widths[level] + gap if previous is not None else x + widths[level] / 2)
+            if previous is not None and desired < previous + widths[level] + gap - 1e-6:
+                # Shifting a parent off its children would merge two buses.
+                raise ValueError("图示同层父节点过于拥挤，无法自上而下排布")
+            if desired - widths[level] / 2 < x - 1e-6 or desired + widths[level] / 2 > x + w + 1e-6:
+                raise ValueError("图示自上而下排布超出可用宽度")
+            centers[identifier] = previous = desired
+    tops, top = [], y + (h - total) / 2
+    for level, height in enumerate(heights):
+        tops.append(top)
+        top += height + (bands[level] if level < len(bands) else 0)
+    level_of = {identifier: level for level, row in enumerate(rows) for identifier in row}
+    for identifier, level in level_of.items():
+        _node(slide, nodes[identifier], (centers[identifier] - widths[level] / 2, tops[level], widths[level], heights[level]))
+    for child, edge in edges_into.items():
+        level, upper = level_of[child], parent[child]
+        bus = tops[level - 1] + heights[level - 1] + .12
+        points = [(centers[upper], tops[level - 1] + heights[level - 1]), (centers[upper], bus),
+                  (centers[child], bus), (centers[child], tops[level])]
+        points = [point for index, point in enumerate(points) if index == 0 or point != points[index - 1]]
+        downward = edge["from"] == upper
+        color = "266CBD" if downward else "16826F"
+        _poly_arrow(slide, points if downward else points[::-1], color)
+        width = label_widths[child]
+        height = len(_lines(edge["label"], width - .12, 10)) * 11 / 72 + .035
+        label = _textbox(slide, edge["label"], (centers[child] + .06, bus + .06, width, height), size=10,
+                         color=color, vertical_margin=.015, line_height_factor=1.1)
+        label.name = "Visual Edge Label"
+
+
+def _layout_candidates(visual):
+    """Deterministic placements to try after the default one fails.
+
+    Architecture columns carry meaning (initiator → interconnect → target), so
+    only flow diagrams may be refolded into a relation-aware snake. Any tree
+    between adjacent levels may also be drawn top-down, keeping its levels.
+    """
+    default_snake = _default_snake(visual)
+    original = tuple(node["id"] for node in visual["nodes"])
+    options = [{"route_branches": True}]
+    if visual["kind"] == "flow":
+        orders = _snake_orders(visual)
+        options += ([{"snake": True, "order": order} for order in orders]
+                    + [{"snake": True, "order": orders[0], "route_branches": True},
+                       {"snake": False}, {"snake": False, "route_branches": True}])
+    if _tree_rows(visual) is not None:
+        options.append({"tree": True})
+    def key(option):
+        if option.get("tree"):
+            return ("tree",)
+        snake = option.get("snake", default_snake)
+        return option.get("route_branches", False), snake, tuple(option.get("order") or original) if snake else None
+    tried = {key({})}
+    for option in options:
+        if key(option) not in tried:
+            tried.add(key(option))
+            yield option
+
+
+def _draw_visual(slide, visual, box, assets=None, *, route_branches=False, snake=None, order=None, tree=False):
     """Draw within an inch-based body box, preserving inherited brand artwork."""
     if not visual:
         return
@@ -316,6 +474,9 @@ def _draw_visual(slide, visual, box, assets=None, *, route_branches=False):
                 _textbox(slide, text, (left, y + .62 + row * row_height, cw, row_height - .07), size=14)
         return
     nodes, edges = visual["nodes"], visual["edges"]
+    if tree and kind != "sequence":
+        _draw_tree(slide, visual, (x, y, w, h))
+        return
     if kind == "sequence":
         step = w / len(nodes)
         participant_width = min(step * .86, 2.1)
@@ -342,20 +503,21 @@ def _draw_visual(slide, visual, box, assets=None, *, route_branches=False):
             _arrow(slide, (source, height), (target, height), edge["label"],
                    (left + .02, height - .30, right - left - .04, .30))
         return
-    ordered_chain = len(edges) == len(nodes) - 1 and all(
-        edge["from"] == nodes[i]["id"] and edge["to"] == nodes[i + 1]["id"] for i, edge in enumerate(edges))
     topology = _architecture_levels(visual)
-    snake = kind == "flow" and (ordered_chain or max(topology.values()) >= 4)
+    if snake is None:
+        snake = _default_snake(visual)
     flow_rows, flow_row_index = 1, {}
     if snake:
+        by_id = {node["id"]: node for node in nodes}
+        placed = nodes if order is None else [by_id[identifier] for identifier in order]
         rows = 1 if len(nodes) <= 4 else 2
         flow_rows = rows
         columns = math.ceil(len(nodes) / rows)
         levels = {node["id"]: (index % columns if index < columns else columns - 1 - index % columns)
-                  for index, node in enumerate(nodes)}
-        flow_row_index = {node["id"]: index // columns for index, node in enumerate(nodes)}
+                  for index, node in enumerate(placed)}
+        flow_row_index = {node["id"]: index // columns for index, node in enumerate(placed)}
         groups = {level: [] for level in range(columns)}
-        for node in nodes:
+        for node in placed:
             groups[levels[node["id"]]].append(node)
     else:
         levels = topology
@@ -562,6 +724,61 @@ class _ConnectionLabelCollision(ValueError):
     """A valid diagram needs another deterministic placement, not new facts."""
 
 
+def _node_name(shape):
+    return shape.text.replace("\n", "").strip() or shape.name[len("Visual Node "):]
+
+
+def _connector_segments(shape):
+    if hasattr(shape, "begin_x"):
+        return [((shape.begin_x, shape.begin_y), (shape.end_x, shape.end_y))]
+    paths = shape._element.spPr.xpath("./a:custGeom/a:pathLst/a:path")
+    if not paths:
+        return []
+    width, height = max(float(paths[0].get("w", "1")), 1), max(float(paths[0].get("h", "1")), 1)
+    points = [(shape.left + float(p.get("x")) / width * shape.width,
+               shape.top + float(p.get("y")) / height * shape.height) for p in paths[0].xpath(".//a:pt")]
+    return list(zip(points, points[1:]))
+
+
+def _segment_enters(start, end, rect):
+    """Liang–Barsky clip of a segment against a rectangle interior."""
+    (x1, y1), (x2, y2) = start, end
+    left, top, right, bottom = rect
+    low, high = 0.0, 1.0
+    for step, room in ((x1 - x2, x1 - left), (x2 - x1, right - x1), (y1 - y2, y1 - top), (y2 - y1, bottom - y1)):
+        if step == 0:
+            if room <= 0:
+                return False
+            continue
+        ratio = room / step
+        if step < 0:
+            low = max(low, ratio)
+        else:
+            high = min(high, ratio)
+        if low >= high:
+            return False
+    return True
+
+
+def _wire_conflicts(shapes):
+    """Nodes or edge labels a wire runs through; endpoints only touch node borders."""
+    inset = Inches(.04)
+    obstacles = [(_node_name(shape), (shape.left + inset, shape.top + inset, shape.left + shape.width - inset,
+                                      shape.top + shape.height - inset))
+                 for shape in shapes if shape.name.startswith("Visual Node ")]
+    label_inset = Pt(1)
+    for shape in shapes:
+        if shape.name == "Visual Edge Label" and shape.text.strip():
+            left, top, right, bottom = _text_bounds(shape)
+            obstacles.append((shape.text.replace("\n", ""),
+                              (left + label_inset, top + label_inset, right - label_inset, bottom - label_inset)))
+    crossed = []
+    for connector in (shape for shape in shapes if shape.name == "Visual Connector"):
+        for start, end in _connector_segments(connector):
+            crossed += [name for name, rect in obstacles if _segment_enters(start, end, rect)]
+    return list(dict.fromkeys(crossed))
+
+
 def _check_connection_label_collisions(shapes):
     labels = [shape for shape in shapes if shape.name == "Visual Edge Label" and shape.text.strip()]
     nodes = [shape for shape in shapes if shape.name.startswith("Visual Node ")]
@@ -576,14 +793,30 @@ def _check_connection_label_collisions(shapes):
         for node in nodes:
             node_bounds = (node.left, node.top, node.left + node.width, node.top + node.height)
             if _rectangles_overlap(bounds, node_bounds):
-                raise _ConnectionLabelCollision(f"连接标签与节点重叠：‘{text}’。请缩短连接标签或改用更清楚的图示结构，详细说明可移到 caption。")
+                raise _ConnectionLabelCollision(
+                    f"连接标签与节点重叠：‘{text}’压在节点‘{_node_name(node)}’上。若标签已较短，"
+                    "原因通常是连线必须跨过中间节点，缩短标签无效：请按流程先后排列 nodes，"
+                    "减少跨越或汇合连线（可合并并列分支），详细说明移到 caption，保留全部事实。")
         for other in other_text:
             if _rectangles_overlap(bounds, _text_bounds(other)):
                 raise _ConnectionLabelCollision(f"连接标签与图示文字重叠：‘{text}’。请缩短连接标签，将完整解释移到 caption 或 Notes。")
 
 
+def _discard_shapes(slide, first_shape):
+    for shape in list(slide.shapes)[first_shape:]:
+        shape._element.getparent().remove(shape._element)
+
+
 def draw_visual(slide, visual, box, assets=None):
-    """Construct and validate geometry before a page can be accepted or saved."""
+    """Construct and validate geometry before a page can be accepted or saved.
+
+    Placement is the renderer's job: a graph whose default geometry fails is
+    retried with deterministic alternatives (outside routes; for flows also a
+    relation-aware snake order and layered columns) before the model is asked
+    to change facts. A new alternative is accepted only when it is fully clear:
+    no label overlaps and no wire through a node or label. The historical
+    outside-route retry keeps its label-only acceptance as the last resort.
+    """
     if not visual:
         return
     first_shape = len(slide.shapes)
@@ -591,15 +824,31 @@ def draw_visual(slide, visual, box, assets=None):
         _draw_visual(slide, visual, box, assets)
         _check_connection_label_collisions(list(slide.shapes)[first_shape:])
         return
-    except _ConnectionLabelCollision:
+    except ValueError as exc:
         if visual['kind'] not in {'flow', 'architecture'}:
             raise
-    # Preserve already clear layouts. Only a colliding graph needs the extra
-    # space for outside routes; discard its first geometry, never its facts.
-    for shape in list(slide.shapes)[first_shape:]:
-        shape._element.getparent().remove(shape._element)
-    _draw_visual(slide, visual, box, assets, route_branches=True)
-    _check_connection_label_collisions(list(slide.shapes)[first_shape:])
+        failure = exc
+    # Preserve already clear layouts; discard only failed geometry, never facts.
+    _discard_shapes(slide, first_shape)
+    legacy_retry = isinstance(failure, _ConnectionLabelCollision)
+    fallback, tried = None, 1
+    for options in _layout_candidates(visual):
+        tried += 1
+        try:
+            _draw_visual(slide, visual, box, assets, **options)
+            shapes = list(slide.shapes)[first_shape:]
+            _check_connection_label_collisions(shapes)
+            if not _wire_conflicts(shapes):
+                return
+            if legacy_retry and options == {"route_branches": True}:
+                fallback = options
+        except ValueError:
+            pass
+        _discard_shapes(slide, first_shape)
+    if fallback is not None:
+        _draw_visual(slide, visual, box, assets, **fallback)
+        return
+    raise type(failure)(f'{failure}（程序已自动尝试 {tried} 种确定性布局均未通过）') from None
 
 
 def visual_svg(visual, box, assets, project):

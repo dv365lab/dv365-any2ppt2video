@@ -360,23 +360,31 @@ class MaterialsTkTests(unittest.TestCase):
         values = self.app.fields['materials']
         old_stage, old_backend = values['stage'].get(), values['tts'].get()
         try:
+            # Positions need real geometry, which Tk computes only for a shown window.
+            self.window.attributes('-alpha', 0.0)
+            self.window.deiconify()
+            self.window.geometry('1120x870')
             self.app.tabs.select(2)
             values['stage'].set('avatar')
             values['tts'].set('edge')
             self.app.material_settings_open.set(False)
             self.app.toggle_material_settings()
-            self.window.update_idletasks()
+            self.app.material_canvas.yview_moveto(0)
+            self.window.update()
             stage = self.app.material_rows['stage'][1]
             backend = self.app.material_rows['tts'][1]
             voice = self.app.material_rows['voice'][1]
             avatar = self.app.material_rows['avatar_ref'][1]
-            self.assertIs(backend.master, stage.master)
-            self.assertIs(voice.master, stage.master)
+            canvas = self.app.material_canvas
+            self.assertIs(backend.master, voice.master)
             self.assertIsNot(voice.master, self.app.material_settings)
-            self.assertLess(stage.winfo_y(), backend.winfo_y())
-            self.assertLess(backend.winfo_y(), voice.winfo_y())
-            self.assertLess(voice.winfo_y(), avatar.winfo_y())
-            self.assertLess(voice.winfo_y() + voice.winfo_height(), 390)
+            self.assertNotIn(self.app.material_settings, (stage.master, backend.master, avatar.master))
+            # Sections are separate grids, so compare positions on screen, not within a parent.
+            self.assertLess(stage.winfo_rooty(), backend.winfo_rooty())
+            self.assertLess(backend.winfo_rooty(), voice.winfo_rooty())
+            self.assertLess(voice.winfo_rooty(), avatar.winfo_rooty())
+            self.assertEqual(canvas.yview()[0], 0.0)
+            self.assertLessEqual(voice.winfo_rooty() + voice.winfo_height(), canvas.winfo_rooty() + canvas.winfo_height())
             before = tuple(voice.cget('values'))
             with patch('desktop_gui.fetch_edge_voices', side_effect=RuntimeError('test offline')):
                 self.app.refresh_voices('materials')
@@ -391,6 +399,8 @@ class MaterialsTkTests(unittest.TestCase):
         finally:
             values['stage'].set(old_stage)
             values['tts'].set(old_backend)
+            self.window.withdraw()
+            self.window.attributes('-alpha', 1.0)
 
     def test_voice_backend_switch_resets_incompatible_edge_voice_and_custom_remains_editable(self):
         from tts_voices import voice_id
@@ -601,14 +611,15 @@ class MaterialsTkTests(unittest.TestCase):
         values["stage"].set("生成 PPT 和配音视频")
 
     def test_settings_expand_inside_scrollable_panel(self):
+        collapsed = self.app.material_canvas.bbox("all")[3]
         self.app.material_settings_open.set(True)
         self.app.toggle_material_settings()
         self.assertTrue(self.app.material_settings.grid_info())
-        region = self.app.material_canvas.bbox("all")
-        self.assertGreater(region[3], 390)
+        self.assertGreater(self.app.material_canvas.bbox("all")[3], collapsed + 100)
         self.app.material_settings_open.set(False)
         self.app.toggle_material_settings()
         self.assertFalse(self.app.material_settings.grid_info())
+        self.app.material_canvas.yview_moveto(0)
 
     def test_page_count_mode_defaults_to_auto_and_toggles_without_losing_number(self):
         values = self.app.fields["materials"]

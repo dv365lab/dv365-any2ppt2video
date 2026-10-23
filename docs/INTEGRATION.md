@@ -41,7 +41,8 @@ print(result["pptx"], result["video"], result["video_result"]["build"])
 | `authoring.llm` | `LLMConfig.from_mapping()` 校验配置；`LLMClient.generate_json()` 实际调用并有限次数修复结构化输出 |
 | `authoring.planning` | `Planner.generate_outline()`、`generate_slide()`、`generate_slide_content()`、`generate_notes()`；校验来源、图示及讲稿，可用 `content_validator` 在生成 Notes 前检查实际版面 |
 | `authoring.templates` | `inspect_template()` 提取可用布局及容量，不将模板示例事实传给模型 |
-| `authoring.render` | `render_deck(..., assets=登记表, document_title=大纲标题)` 原子输出可编辑 PPTX，每页附带 Notes |
+| `authoring.render` | `render_deck(..., assets=登记表, document_title=大纲标题, progress=日志回调)` 原子输出可编辑 PPTX，每页附带 Notes；发布前检查本机字体与 PPT Master 包结构，结构错误时保留原文件 |
+| `authoring.text_metrics` | `TextMeasure(字体, 东亚字体, bold)` 按已安装字形返回文字宽度（em）；`shape_measure()` 解析文本框实际字体；`missing_fonts(deck)` 列出未安装字体及页码 |
 | `authoring.visuals` | 有界图示数据转原生图形/箭头或 PPT Master SVG，图示内容进入讲稿上下文 |
 | `authoring.output_paths` | 按标题预留输出文件组，防止不同任务抢占相同文件名 |
 | `authoring.workflow` | `run_workflow()` 负责阶段、缓存、产物、输入保护及下游衔接 |
@@ -81,7 +82,7 @@ print(test_connection(config)["message"])
 
 视觉规划与原生导出的开发参考为 `F:\Projects\ppt-master\skills\ppt-master\scripts\svg_to_pptx.py` 等源码；相关许可证见 [AUTHORING.md](AUTHORING.md#开发参考与许可证)。这些目录不是默认创作流程的运行前提。
 
-需要接入已有外部项目时，`ppt_master_bridge.py` 可复用完成的 PPTX 及其备注；也可明确提供上游目录，通过其检查和导出入口重新生成。参考目录不被修改。其导出约定是 `exports/*.pptx`、`notes/<svg-stem>.md`；Quick 导出须明确开启 `--with-notes`。`render_deck(..., master_root=...)` 的外部导出也只在明确指定时启用。
+需要接入已有外部项目时，`ppt_master_bridge.py` 可复用完成的 PPTX 及其备注；也可明确提供上游目录，通过其检查和导出入口重新生成。参考目录不被修改。其导出约定是 `exports/*.pptx`、`notes/<svg-stem>.md`；Quick 导出须明确开启 `--with-notes`。`render_deck(..., master_root=...)` 的外部导出也只在明确指定时启用；本项目内置的 PPT Master 副本（6.7.3）可直接作为 `master_root` 使用。该路线导出后按本项目原文逐页写回 Notes，不使用上游的 Markdown 转换，控制标记、`# 来源` 注释行和 `__init__` 等标识符都保持不变。
 
 导入一个已有成品并校对：
 

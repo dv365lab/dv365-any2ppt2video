@@ -11,6 +11,7 @@
 | authoring/settings.py、model_options.py | 本项目独立模型配置、安全密钥存储、真实连接测试与两个 CLI 的共用参数 |
 | authoring/llm.py、prompts.py、planning.py | 模型实际调用、大纲、逐页图文内容和 Notes 结构验证 |
 | authoring/templates.py、render.py | 模板槽位及容量约束、默认本地原生页面与备注生成；显式选择时接入外部导出 |
+| authoring/text_metrics.py | 按模板实际字体与本机已安装字形测量文字宽度，检查字体是否可用；成品发布前另经 PPT Master 结构检查 |
 | authoring/workflow.py | 逐页缓存、失败续跑、校对产物、PPT→视频→数字人衔接 |
 | authoring/ppt_notes.py | 已有 PPT 讲稿的模型生成/完善、控制标记保护、逐页缓存及只修改 Notes 的保存 |
 | notes_editor.py | 逐页人工编辑 Notes、保存/另存与继续视频 |
@@ -19,7 +20,7 @@
 | tts_voices.py | 后端独立音色选项、显示名与 ID 转换、Edge 在线音色目录 |
 | pronunciation.py、config/pronunciation.json | 每个口播段重新读取的全局读法、通用数据规则及术语/正则替换 |
 | avatar_pip.py | 数字人驱动、逐页缓存、连续轨道、抠像、遮罩、小窗叠加 |
-| desktop_gui.py | Tk 界面、文件选择、日志、子进程运行与停止 |
+| desktop_gui.py | Tk 界面、文件选择、日志、子进程运行与停止；分组表单按内容取高、滚轮路由与常用设置记忆 |
 | any2video_adapter.py | Python 接口、JSON 任务及结果文件 |
 | ppt_master_bridge.py | PPT Master 成品接入和项目副本导出 |
 | drivers/ | 各口型模型和服务接线 |
