@@ -1,13 +1,16 @@
 {
   "schema_version": 1,
-  "source_root": "F:\\try\\ppt-master\\skills",
+  "source_root": "https://github.com/hugohe3/ppt-master/tree/622bf0148bca4f697b0184322c7e2aa2a04520a2/skills",
   "destination_root": "skills",
-  "imported_on": "2026-10-07",
+  "imported_on": "2026-10-22",
+  "upstream_version": "6.7.3",
+  "upstream_commit": "622bf0148bca4f697b0184322c7e2aa2a04520a2",
+  "previous_upstream_commit": "2d72da61",
   "skill_names": [
     "ppt-master"
   ],
-  "file_count": 13017,
-  "total_bytes": 84749531,
+  "file_count": 13026,
+  "total_bytes": 39561724,
   "excluded": [
     "__pycache__",
     "*.pyc"
@@ -20,13 +23,33 @@
     },
     {
       "path": "ppt-master/.env.example",
-      "bytes": 13668,
-      "sha256": "136694c0e9a4968ff4e08c7ecba0be1ba3bd4930444fef7c51887e80c9a25fd7"
+      "bytes": 14424,
+      "sha256": "6018f7c29486d13bf3c94dcf539d6f328791b72bcb16c455679bd47cae539bda"
     },
     {
       "path": "ppt-master/LICENSE",
       "bytes": 1090,
       "sha256": "cd9cf27f52d3c336dd42e13f4a1df453da118e25e15520bbe02f91d75531e91b"
+    },
+    {
+      "path": "ppt-master/SKILL.md",
+      "bytes": 10470,
+      "sha256": "f7810d1b2ee3425cf3fd60dfb39badb01d58eb1bd855fcd983701b835207dfbc"
+    },
+    {
+      "path": "ppt-master/SPONSORS.md",
+      "bytes": 3993,
+      "sha256": "82c3b270de6c8d12f5e86084d3c59412b4fa919a6b50d074326afdc6cd0a4a01"
+    },
+    {
+      "path": "ppt-master/SPONSORS_CN.md",
+      "bytes": 3789,
+      "sha256": "a87d2c199e8c7fb300991177acf6924b74f5574662a64035063a57c4acc2d194"
+    },
+    {
+      "path": "ppt-master/references/ai-image-comparison/README.md",
+      "bytes": 4623,
+      "sha256": "92c03ef97045adc93405764d2c35728ec81ee80b23caeeca2443114aedc9c908"
     },
     {
       "path": "ppt-master/references/ai-image-comparison/palette/_manifest.json",
@@ -44,84 +67,79 @@
       "sha256": "564dae9cbd262a65d7a1d0db1c1644c46f46424eef5a9d9e882d6f671a0bd928"
     },
     {
-      "path": "ppt-master/references/ai-image-comparison/palette/cool-corporate.png",
-      "bytes": 769662,
-      "sha256": "7777bc6e497f70f20974ecb173d06107b032255b1dc6a119771355c64b44a736"
+      "path": "ppt-master/references/ai-image-comparison/palette/cool-corporate.webp",
+      "bytes": 27294,
+      "sha256": "0dbbac705a1da8a0486246517c1e3a1afb7eb128ec48a2888fb0e07f15bcbda5"
     },
     {
-      "path": "ppt-master/references/ai-image-comparison/palette/dark-cinematic.png",
-      "bytes": 955897,
-      "sha256": "8244ae3d770c1f5b0e1d43988030ece3b93821a84fec525a5548d23f774bcb67"
+      "path": "ppt-master/references/ai-image-comparison/palette/dark-cinematic.webp",
+      "bytes": 31228,
+      "sha256": "9f7e3d68bc83f9e1cd86fbf4208c20b757581f4fc4f33c5a2603f70809e25b58"
     },
     {
-      "path": "ppt-master/references/ai-image-comparison/palette/duotone.png",
-      "bytes": 816622,
-      "sha256": "e04d69975b7d49485ebb4bdb0b3ea2a853c25b0ebd0f80c1fa080266d9072da2"
+      "path": "ppt-master/references/ai-image-comparison/palette/duotone.webp",
+      "bytes": 24224,
+      "sha256": "bbf6c63285848b1054a239da78f004fa64ba0313ae755b7ff57355d7de8dfd4e"
     },
     {
-      "path": "ppt-master/references/ai-image-comparison/palette/earthy-dusty.png",
-      "bytes": 950715,
-      "sha256": "3ee973948cd8776341ea1b3fbf5ee0d39b2c517b08c665fbbedb062d11ca2943"
+      "path": "ppt-master/references/ai-image-comparison/palette/earthy-dusty.webp",
+      "bytes": 18196,
+      "sha256": "351a77db0d16e2ac7d82d20dcb8bedd516ad7553af5a18607abb315e9c7640a8"
     },
     {
-      "path": "ppt-master/references/ai-image-comparison/palette/editorial-classic.png",
-      "bytes": 1271436,
-      "sha256": "7a1ad8144ab5b41149b34cb8e03041bc8720b6b70b84a8cc52e4f4fd8d26d62e"
+      "path": "ppt-master/references/ai-image-comparison/palette/editorial-classic.webp",
+      "bytes": 39054,
+      "sha256": "d0fb2a9542a13bb76a6d58cf0074e80c3a47ceb188165f68e194063ba0c0cb20"
     },
     {
-      "path": "ppt-master/references/ai-image-comparison/palette/frost-ice.png",
-      "bytes": 712924,
-      "sha256": "465c7d84de6a8e5261dd7c6fac076a9d79e007687a7b582765a0951e33cfe171"
+      "path": "ppt-master/references/ai-image-comparison/palette/frost-ice.webp",
+      "bytes": 11632,
+      "sha256": "0d0b00b1762860a78707544f89a4b58414124e81e2a1add4c6e79b9e4e454b53"
     },
     {
-      "path": "ppt-master/references/ai-image-comparison/palette/jewel-tone.png",
-      "bytes": 818795,
-      "sha256": "0952126a0b870c573eaf5b3358405750613263f929da85affb32112af57ad018"
+      "path": "ppt-master/references/ai-image-comparison/palette/jewel-tone.webp",
+      "bytes": 30014,
+      "sha256": "303462f3decb30e36a2b540f3ae56b51cfd2ac4f03e1887641e1860c4dbdb87d"
     },
     {
-      "path": "ppt-master/references/ai-image-comparison/palette/macaron.png",
-      "bytes": 808660,
-      "sha256": "2e4a681f46bf6e700f176ef82efefc5ad980011ccc218eaaa2c7d96e9340ba29"
+      "path": "ppt-master/references/ai-image-comparison/palette/macaron.webp",
+      "bytes": 24832,
+      "sha256": "12160c00281a5d614cd8054e2065e61bf2bf5dd67028855b291f083d1a6610d2"
     },
     {
-      "path": "ppt-master/references/ai-image-comparison/palette/mono-ink.png",
-      "bytes": 798380,
-      "sha256": "69d6d74a6da3d4d4a1c2eab5d8cce82b12d4896310a8381e5d9f511d8fc985c2"
+      "path": "ppt-master/references/ai-image-comparison/palette/mono-ink.webp",
+      "bytes": 22196,
+      "sha256": "7a3cbb2ba4f581b743ad7d309905ecd831398eafbef39da5abcb01cd1336fedc"
     },
     {
-      "path": "ppt-master/references/ai-image-comparison/palette/nature-organic.png",
-      "bytes": 879265,
-      "sha256": "bad2926df23cd05b28ab700af09ba61bfe85486ce7e4607635fa4d8416918f48"
+      "path": "ppt-master/references/ai-image-comparison/palette/nature-organic.webp",
+      "bytes": 39510,
+      "sha256": "455c847f7e79cfbbc44f41c1597a5f5f68eceb500eaa4ef2abf94071db30ffe3"
     },
     {
-      "path": "ppt-master/references/ai-image-comparison/palette/sunset-gradient.png",
-      "bytes": 850934,
-      "sha256": "2352beb4bc42842d47c562226d831634295b0027bcbf72c7b46e3030e0c5520e"
+      "path": "ppt-master/references/ai-image-comparison/palette/sunset-gradient.webp",
+      "bytes": 19636,
+      "sha256": "f483e2407f7513b9e455ded9ac041adbcdcb6033e28a4ed8aebf2c2ff2d7c4ef"
     },
     {
-      "path": "ppt-master/references/ai-image-comparison/palette/tech-neon.png",
-      "bytes": 940457,
-      "sha256": "b59b72c33a34dfd1e7a2d3c5dd2305a29791858bf27db622714b9ae7d174d0a5"
+      "path": "ppt-master/references/ai-image-comparison/palette/tech-neon.webp",
+      "bytes": 45082,
+      "sha256": "b6b5bbc5573d08d461c94be1ab1efb2ae62e912639b95604f9a6a6ed33ef08fe"
     },
     {
-      "path": "ppt-master/references/ai-image-comparison/palette/vivid-launch.png",
-      "bytes": 843434,
-      "sha256": "fea98a9b74d22ebe16ba77b4f1628839dd4d71b39bd670b01093dfbbfff8a076"
+      "path": "ppt-master/references/ai-image-comparison/palette/vivid-launch.webp",
+      "bytes": 34382,
+      "sha256": "dc09a40a6b7a02cbdca67a5ae7b2428e20eafefd7a14ea7829bc0bb5c750757c"
     },
     {
-      "path": "ppt-master/references/ai-image-comparison/palette/warm-earth.png",
-      "bytes": 817380,
-      "sha256": "f5a87fa93e726f02d3380af940da45acaa542a66b6e86e8e58b1cf277b571c0c"
+      "path": "ppt-master/references/ai-image-comparison/palette/warm-earth.webp",
+      "bytes": 25060,
+      "sha256": "127c9750607647e86f6dacc8bf5382174b3cead6226ef7d72fd153799ca5b0c6"
     },
     {
-      "path": "ppt-master/references/ai-image-comparison/README.md",
-      "bytes": 4437,
-      "sha256": "98620ece46fcdd3d16859c031c3132fbbddfb1ea4b42fad4022e9dbde35487d9"
-    },
-    {
-      "path": "ppt-master/references/ai-image-comparison/rendering/3d-isometric.png",
-      "bytes": 848130,
-      "sha256": "8224bbf38121b8a56d134ebc1e39ec8920896b50b583b179387808d85551869f"
+      "path": "ppt-master/references/ai-image-comparison/rendering/3d-isometric.webp",
+      "bytes": 23072,
+      "sha256": "05413282dc74b61f1e101fc42e324c285a39ddc5ebb386a39c8d7f3562404cd6"
     },
     {
       "path": "ppt-master/references/ai-image-comparison/rendering/_manifest.json",
@@ -139,99 +157,99 @@
       "sha256": "349321b2fb9ddd356adf6c2057ee3c18032b43eaac39c8b1817a05b871eb7d13"
     },
     {
-      "path": "ppt-master/references/ai-image-comparison/rendering/blueprint.png",
-      "bytes": 1033989,
-      "sha256": "e174404469be74ccadfc27737c653fb965801a2f2e422a0f0c2cccc90afaf016"
+      "path": "ppt-master/references/ai-image-comparison/rendering/blueprint.webp",
+      "bytes": 76062,
+      "sha256": "28ab8ab9d920b8645b10a38649ca0c5bc0168de22cc394753ca4f30af0c8a389"
     },
     {
-      "path": "ppt-master/references/ai-image-comparison/rendering/chalkboard.png",
-      "bytes": 1641142,
-      "sha256": "3fe5fe4186112943fe3ca71f53823309796474a8533b218dc6c9cc75d4e33895"
+      "path": "ppt-master/references/ai-image-comparison/rendering/chalkboard.webp",
+      "bytes": 118708,
+      "sha256": "9fc0351ceb87d7b5c18afc8151658782998e630d1021729634d22c31e05b430c"
     },
     {
-      "path": "ppt-master/references/ai-image-comparison/rendering/corporate-photo.png",
-      "bytes": 1093519,
-      "sha256": "9ab18288182adbcc65bff418ff792122826679253bb33a125a05b1d7e3518fec"
+      "path": "ppt-master/references/ai-image-comparison/rendering/corporate-photo.webp",
+      "bytes": 33012,
+      "sha256": "1f0377d13fdd888e697ad9f05fe33631353bddd3434eccbf02a4a7bd9e19e932"
     },
     {
-      "path": "ppt-master/references/ai-image-comparison/rendering/digital-dashboard.png",
-      "bytes": 929675,
-      "sha256": "9af4a5ae568335887c37785f7ca5d1d7ec5f5d697b2c42c6b5ce6466d4933310"
+      "path": "ppt-master/references/ai-image-comparison/rendering/digital-dashboard.webp",
+      "bytes": 31164,
+      "sha256": "1e077f2c476f999d7abb47f0f625b5ef1c70059038b9fa6f3ef8baa79b7d6e55"
     },
     {
-      "path": "ppt-master/references/ai-image-comparison/rendering/editorial.png",
-      "bytes": 1588863,
-      "sha256": "f2dedb9ac1464a7bfa786ca96a8e41c21579893db905d58584688a8b9fc12d5d"
+      "path": "ppt-master/references/ai-image-comparison/rendering/editorial.webp",
+      "bytes": 84136,
+      "sha256": "329e41b65c386d5b361300bbd4e5859c41715e94be5383aeef21f4f9468095ff"
     },
     {
-      "path": "ppt-master/references/ai-image-comparison/rendering/fantasy-animation.png",
-      "bytes": 1689371,
-      "sha256": "19ac43ec8e327034867f8902e52c86787d16a81ef13f54dfcf6231c209f5ebad"
+      "path": "ppt-master/references/ai-image-comparison/rendering/fantasy-animation.webp",
+      "bytes": 150950,
+      "sha256": "4f4326fb6032cfc42e57625eded579193a30f03b8c5cbcba32322b2462a0ca59"
     },
     {
-      "path": "ppt-master/references/ai-image-comparison/rendering/flat.png",
-      "bytes": 933750,
-      "sha256": "a9172859257927fbb167939d968fe8fe22f922aaa4c60384cf68a4041995b02f"
+      "path": "ppt-master/references/ai-image-comparison/rendering/flat.webp",
+      "bytes": 28118,
+      "sha256": "7b65160b04ec17fec50a4bb12c89e278e5356b9f1f091ce71a12218e44e7b0f1"
     },
     {
-      "path": "ppt-master/references/ai-image-comparison/rendering/glassmorphism.png",
-      "bytes": 1044228,
-      "sha256": "fed5e9e6800a45b61642c621b7889dfd49a0b197495b9ada40dc76a02818bda7"
+      "path": "ppt-master/references/ai-image-comparison/rendering/glassmorphism.webp",
+      "bytes": 27902,
+      "sha256": "9df25707ef95b76f0507c45a0065deaa2d58425f8a545cb4809e801e5644edda"
     },
     {
-      "path": "ppt-master/references/ai-image-comparison/rendering/ink-notes.png",
-      "bytes": 905979,
-      "sha256": "422ac9ce674d1bf2e52ae29d190d6d156788608e95170ac0eec60365771ea17a"
+      "path": "ppt-master/references/ai-image-comparison/rendering/ink-notes.webp",
+      "bytes": 61054,
+      "sha256": "c6d3bd06082ad908fab3c280e7dbe7097b8ed6b85b2bfa1f981ae1c3824361e5"
     },
     {
-      "path": "ppt-master/references/ai-image-comparison/rendering/minimalist-swiss.png",
-      "bytes": 703637,
-      "sha256": "be4a0192dc884416829d87f62a94addbef39eb9f171ce2b47a6f15d5c1b23c26"
+      "path": "ppt-master/references/ai-image-comparison/rendering/minimalist-swiss.webp",
+      "bytes": 10450,
+      "sha256": "59f773dd048a0093983a0e4a648472bb403ac6d4b441569873b8c784c64fc66a"
     },
     {
-      "path": "ppt-master/references/ai-image-comparison/rendering/nature.png",
-      "bytes": 1635567,
-      "sha256": "24178ca4ca828c0d69c5879497f4c46081f209196e60a8aa63fb1604a2feaff7"
+      "path": "ppt-master/references/ai-image-comparison/rendering/nature.webp",
+      "bytes": 150964,
+      "sha256": "e5cfa53de7c01f7aee93ab9f08a690a3c6f6889ea0b4b094ee5401f57256aace"
     },
     {
-      "path": "ppt-master/references/ai-image-comparison/rendering/paper-cut.png",
-      "bytes": 1608010,
-      "sha256": "016e55719af3c242c1260771b467758ebca3a47d50d0be2745bb8fee52f7f65d"
+      "path": "ppt-master/references/ai-image-comparison/rendering/paper-cut.webp",
+      "bytes": 77024,
+      "sha256": "a949b9bb34f009498fa2e8086521146c24dcbd82a947a62aefcefa9139451cce"
     },
     {
-      "path": "ppt-master/references/ai-image-comparison/rendering/pixel-art.png",
-      "bytes": 724276,
-      "sha256": "67795261a3d7a1dffc11ff08d93ca970dfc2f6d7197a7f201adab509085e0f72"
+      "path": "ppt-master/references/ai-image-comparison/rendering/pixel-art.webp",
+      "bytes": 13200,
+      "sha256": "308685228c99337ce21477e74e8f9ac642c35f0924bfc1943175e7629e285810"
     },
     {
-      "path": "ppt-master/references/ai-image-comparison/rendering/screen-print.png",
-      "bytes": 1758930,
-      "sha256": "1933246c1c6386c4ebc6559ab52f1f07de5d0dc33f22d7a1c12808ed308799a2"
+      "path": "ppt-master/references/ai-image-comparison/rendering/screen-print.webp",
+      "bytes": 161108,
+      "sha256": "fe735767589f59ea5c0cce2ede2776e1ee2a9f1896e1f80cd96a2307e6696625"
     },
     {
-      "path": "ppt-master/references/ai-image-comparison/rendering/sketch-notes.png",
-      "bytes": 1500290,
-      "sha256": "85c3780b753492d4dab9c664bdca0cd545a39840566ea3abac45917488e91c41"
+      "path": "ppt-master/references/ai-image-comparison/rendering/sketch-notes.webp",
+      "bytes": 91146,
+      "sha256": "8497797f922bd4b2537b5f1f1a05cdcaba1262711ebf9335c7694e35e1f19b22"
     },
     {
-      "path": "ppt-master/references/ai-image-comparison/rendering/vector-illustration.png",
-      "bytes": 780969,
-      "sha256": "b5a7423942a7d1c8d9e34c0f8636ae642daafac903b9cad8d0c3ad8ed12c609e"
+      "path": "ppt-master/references/ai-image-comparison/rendering/vector-illustration.webp",
+      "bytes": 27174,
+      "sha256": "6d7f3f780d222147b4d5030bc342cc660eb93a0595403e876763b082b6b4bcfb"
     },
     {
-      "path": "ppt-master/references/ai-image-comparison/rendering/vintage-poster.png",
-      "bytes": 1877786,
-      "sha256": "0aa3d345e6bb75e77b8dab8e8c9bfd665cc4a094e91e93ff60df9d2726593c17"
+      "path": "ppt-master/references/ai-image-comparison/rendering/vintage-poster.webp",
+      "bytes": 156204,
+      "sha256": "72573ffada3ef61b68f475adb4167c105550035a7436856f5ccd81fd4a438a2b"
     },
     {
-      "path": "ppt-master/references/ai-image-comparison/rendering/warm-scene.png",
-      "bytes": 1076092,
-      "sha256": "989daa70f9d5f93aa25fb5c487a41d45d0349a290a48beffc94dc43e0f58bf4d"
+      "path": "ppt-master/references/ai-image-comparison/rendering/warm-scene.webp",
+      "bytes": 40504,
+      "sha256": "6cd0ddda69447b89f187f3533b51468cdd41238166e56af8337b4ad2984db6be"
     },
     {
-      "path": "ppt-master/references/ai-image-comparison/rendering/watercolor.png",
-      "bytes": 1602002,
-      "sha256": "1c40646a1de06d3e8e1d0690fe9acbfa067115aca7973e6c61ee883db800f832"
+      "path": "ppt-master/references/ai-image-comparison/rendering/watercolor.webp",
+      "bytes": 109144,
+      "sha256": "9f505c4794c7c2480a863231211bf69b65c927b7e1f5af07f675da4541464e3b"
     },
     {
       "path": "ppt-master/references/ai-image-comparison/type/_manifest.json",
@@ -249,59 +267,59 @@
       "sha256": "54242d641b1a9f30a54f2d720724d60aa6bd9d81e40171c0b8fd48f48f37ca36"
     },
     {
-      "path": "ppt-master/references/ai-image-comparison/type/comparison.png",
-      "bytes": 616815,
-      "sha256": "2d05574ecdb31fbbefa56649d791a7bcd10094dff2998d7f3870373d968b79d7"
+      "path": "ppt-master/references/ai-image-comparison/type/comparison.webp",
+      "bytes": 19830,
+      "sha256": "3f7d2f5b931c29bbeed06c4dffcece6beb84ec844cba460a3bc557c881c9f7a5"
     },
     {
-      "path": "ppt-master/references/ai-image-comparison/type/cycle.png",
-      "bytes": 825423,
-      "sha256": "2072571d3d7bc6df006c0d3cc466e9044d285e292a8c8466fb4c7a5837860063"
+      "path": "ppt-master/references/ai-image-comparison/type/cycle.webp",
+      "bytes": 22834,
+      "sha256": "93f84f7a73f0ab2684602d9f498a43953454169b5cbb933209287afe6377612c"
     },
     {
-      "path": "ppt-master/references/ai-image-comparison/type/flowchart.png",
-      "bytes": 598201,
-      "sha256": "952bf1dd6e36469edc6281a6d42a2e9120b6ece6e2257b41c94c05fd44667f4c"
+      "path": "ppt-master/references/ai-image-comparison/type/flowchart.webp",
+      "bytes": 14956,
+      "sha256": "c3289227ceb4a8407361ac8af35ddf290372874710b2efd4def4881dfe33ddf3"
     },
     {
-      "path": "ppt-master/references/ai-image-comparison/type/framework.png",
-      "bytes": 782220,
-      "sha256": "9b77afc49e58dd13ad528781acf7096382f487dc737de5149fb5bac811c3c041"
+      "path": "ppt-master/references/ai-image-comparison/type/framework.webp",
+      "bytes": 25858,
+      "sha256": "8e11de42bec809a01fcd8541fc93857217d0efd7664e1a2c931f77544705a56d"
     },
     {
-      "path": "ppt-master/references/ai-image-comparison/type/funnel.png",
-      "bytes": 724897,
-      "sha256": "2a74846013cd325ebd463bb25bafec9e1e8dc13ff68480674387f15c2113d4b6"
+      "path": "ppt-master/references/ai-image-comparison/type/funnel.webp",
+      "bytes": 32828,
+      "sha256": "79cd6942a1585d04aede1e7217778a317c9e468f71ff5561080a9065a58f26ab"
     },
     {
-      "path": "ppt-master/references/ai-image-comparison/type/infographic.png",
-      "bytes": 640997,
-      "sha256": "6d33f9d87429536c0fd835d31c780ead137be7368dcece8719edf2c042227196"
+      "path": "ppt-master/references/ai-image-comparison/type/infographic.webp",
+      "bytes": 21540,
+      "sha256": "085203ac1517253b8efdaf06d5e665f22bf4841caed7a9d1c77faa2fb77d2f81"
     },
     {
-      "path": "ppt-master/references/ai-image-comparison/type/map.png",
-      "bytes": 883061,
-      "sha256": "be9674bd87244f6823353bc8673d292e5a8e5c4e23ac3e87b25210caaaa6a561"
+      "path": "ppt-master/references/ai-image-comparison/type/map.webp",
+      "bytes": 49616,
+      "sha256": "e9627284b6b05f4c8318b10b775f2cc1c7d38361d2aba26b5c28fdca75eabb79"
     },
     {
-      "path": "ppt-master/references/ai-image-comparison/type/matrix.png",
-      "bytes": 824927,
-      "sha256": "a1cbc6c3b96da4830423e2b5909bb1040826c5ffebaac6002caa0c1a37fc9418"
+      "path": "ppt-master/references/ai-image-comparison/type/matrix.webp",
+      "bytes": 17612,
+      "sha256": "9e28dff23b3852294538081edbfd7881984b89a8e6e0a87d8109e4751d98a735"
     },
     {
-      "path": "ppt-master/references/ai-image-comparison/type/pyramid.png",
-      "bytes": 642237,
-      "sha256": "029268d8e927b656ceaf4c88d437197009e0a3be837349fb53812b198b47ecf1"
+      "path": "ppt-master/references/ai-image-comparison/type/pyramid.webp",
+      "bytes": 12052,
+      "sha256": "4e0f400bbe6f358403a52756456956b071a0761474e5fa43f40dbccd9a63901c"
     },
     {
-      "path": "ppt-master/references/ai-image-comparison/type/scene.png",
-      "bytes": 826235,
-      "sha256": "8c2fd68851c67678e5093dff11003adc21ec5fa82ad1686c54224ca539713745"
+      "path": "ppt-master/references/ai-image-comparison/type/scene.webp",
+      "bytes": 57512,
+      "sha256": "1218fc473b2ef344f0034c85993ca2acdd5b35983b84995d1c6f7ca50130a42b"
     },
     {
-      "path": "ppt-master/references/ai-image-comparison/type/timeline.png",
-      "bytes": 581789,
-      "sha256": "a31ec5bb46c90e6553327f5b84932779d70c8a5d97b1fd66709557d95f6292cb"
+      "path": "ppt-master/references/ai-image-comparison/type/timeline.webp",
+      "bytes": 17182,
+      "sha256": "e9b193204406d9fd753ebfdcdabccf429d96daf5aaa80561479f5ea5f304bae8"
     },
     {
       "path": "ppt-master/references/animations.md",
@@ -670,8 +688,8 @@
     },
     {
       "path": "ppt-master/references/native-formula.md",
-      "bytes": 6086,
-      "sha256": "b97799b0023cddcf98c4fbb3986342eb37577debace19be680f4f7a2453143c4"
+      "bytes": 6116,
+      "sha256": "9fee386a2c72f58a0c684a0f02a28455efe17c8ff18c62f67b126a8192e1a5cc"
     },
     {
       "path": "ppt-master/references/native-hyperlinks.md",
@@ -855,8 +873,13 @@
     },
     {
       "path": "ppt-master/requirements.txt",
-      "bytes": 7822,
-      "sha256": "9fe627a3e9a0276e59dadf90716764abeae64f7add85f15101f47d2cd35f36f0"
+      "bytes": 7847,
+      "sha256": "2fb63159133ddbd3cf9fc0d95c86894ee618f0a7779df4decb237eaa9205d84b"
+    },
+    {
+      "path": "ppt-master/scripts/README.md",
+      "bytes": 36085,
+      "sha256": "4c2ccca2cc61b00ce12ffda56619a23a71af62ba2ecbcd4312568737b65c4e9a"
     },
     {
       "path": "ppt-master/scripts/analyze_images.py",
@@ -890,8 +913,8 @@
     },
     {
       "path": "ppt-master/scripts/authoring_roundtrip.py",
-      "bytes": 83877,
-      "sha256": "957c0a1c9ab32b09294ca450ad32af39e9b9af5e1b1e6e6c9f2277c72a1e2253"
+      "bytes": 89130,
+      "sha256": "037ec5807d6df868b52a7a9337b8b5bc4d3ef4c3e04214d50268fd2a3323c609"
     },
     {
       "path": "ppt-master/scripts/batch_validate.py",
@@ -945,18 +968,18 @@
     },
     {
       "path": "ppt-master/scripts/confirm_ui/server.py",
-      "bytes": 118803,
-      "sha256": "72bf0e33b649a71112a4a49d469d291a9be1066063e9ff046632719ac8f0b84f"
+      "bytes": 118919,
+      "sha256": "df1acb34a22c6fa9564a2b9156bef971f6d9fcc79d40292b721d9f38abab75ca"
     },
     {
       "path": "ppt-master/scripts/confirm_ui/static/app.js",
-      "bytes": 246786,
-      "sha256": "32ac1e7c137d9beaf75f20c071b0e9f9a479b4c2380aad2e4422a97f71ae959e"
+      "bytes": 244823,
+      "sha256": "806402974fb2a192d98841812c34e1c85934c1b2807f3a1be274050e6258ede5"
     },
     {
       "path": "ppt-master/scripts/confirm_ui/static/catalogs.json",
-      "bytes": 59690,
-      "sha256": "8386d32c11070a143af470bd7edeeaa062f831b47b42900c0be1bc7f686dab50"
+      "bytes": 60264,
+      "sha256": "ef729575165d8c4d77aebf44bc7af54a654e29e32e059af2661a9cd726e85e4d"
     },
     {
       "path": "ppt-master/scripts/confirm_ui/static/index.html",
@@ -1075,18 +1098,18 @@
     },
     {
       "path": "ppt-master/scripts/docs/confirm_ui.md",
-      "bytes": 56924,
-      "sha256": "88bd22848099ab111dab4c157f67bae72a4debcc25b85c4c116b4ef03bf77f66"
+      "bytes": 56916,
+      "sha256": "b9723cc44e684e0c5322b1d1658efd355691aaaa9eafd16e7f84b93a0bda1866"
     },
     {
       "path": "ppt-master/scripts/docs/conversion.md",
-      "bytes": 35227,
-      "sha256": "aa92b10411bf893033b8c739e06ab258eb65c4f908b76019ed4a8babf58c4602"
+      "bytes": 38840,
+      "sha256": "c4b33b1901095bdbe418c323e2fc4650e08edc76ad9e32868787859e84ff4136"
     },
     {
       "path": "ppt-master/scripts/docs/image.md",
-      "bytes": 28060,
-      "sha256": "c4be7ccccd73363cf07fe3955ba80da507f7ce9b29e7035dc30d92a1808b86cb"
+      "bytes": 29494,
+      "sha256": "9166ab75ca10cf194bc8cdb72a05e60b2e6938ad7bea9149380407a0dd9222bb"
     },
     {
       "path": "ppt-master/scripts/docs/mask-gradient-smoke.md",
@@ -1115,13 +1138,13 @@
     },
     {
       "path": "ppt-master/scripts/docs/pptx-transitions.md",
-      "bytes": 13477,
-      "sha256": "1c612ad3a597bad7adcd2a59c5db79a936ed63a674680f6a37fd4d2699093930"
+      "bytes": 13928,
+      "sha256": "a8dce0951e02db43d30fd8e86ee0a9379727fc6b22819ef63083d680a1f1c52a"
     },
     {
       "path": "ppt-master/scripts/docs/project.md",
-      "bytes": 18734,
-      "sha256": "42a96526a22382c81b189a92dfb3ed11c86197419cb540d45f5b2e295d689da6"
+      "bytes": 19381,
+      "sha256": "61724db0559b8689f61763704de5a327bf3bb208fffd0942fe7b63a0c6e0cd89"
     },
     {
       "path": "ppt-master/scripts/docs/prompt_audit.md",
@@ -1140,13 +1163,13 @@
     },
     {
       "path": "ppt-master/scripts/docs/svg-pipeline.md",
-      "bytes": 100317,
-      "sha256": "f4cc4303086867b5c9569f0bd8fb6497180e5461766fbb4e707e7481a1e6c160"
+      "bytes": 103855,
+      "sha256": "15b4047e58eff7dabd810e2eb7f98acd2becd9d79c5543a430a7ba8a00e891d8"
     },
     {
       "path": "ppt-master/scripts/docs/svg_editor.md",
-      "bytes": 5597,
-      "sha256": "de35750a1d5a45321aa4f15ca9cc7b1630ca4d7d9ca3a504134586aecef6c974"
+      "bytes": 6436,
+      "sha256": "c1ef57d1c5dcfafe7f1cd380655a91bbe1b11ac61de856b54d37352b2c20b9d2"
     },
     {
       "path": "ppt-master/scripts/docs/template-tools.md",
@@ -1230,13 +1253,13 @@
     },
     {
       "path": "ppt-master/scripts/image_backends/backend_fal.py",
-      "bytes": 5979,
-      "sha256": "837016b0398c800bf23cd441fe9744a506e1e8b4a918653c23daa847de5c9990"
+      "bytes": 6263,
+      "sha256": "49bccd0cccf26a13ef952795113bf2738472a835289badd95f30612545c81b5e"
     },
     {
       "path": "ppt-master/scripts/image_backends/backend_gemini.py",
-      "bytes": 13212,
-      "sha256": "c1e59064dd46abd7819acaa684029483eac464d94e15846de4a4c1468678cb7f"
+      "bytes": 13365,
+      "sha256": "abda638e58959ec14dc61cf09ab7ed0473e5c632d57a5ef29785671121dff7ad"
     },
     {
       "path": "ppt-master/scripts/image_backends/backend_ideogram.py",
@@ -1255,23 +1278,23 @@
     },
     {
       "path": "ppt-master/scripts/image_backends/backend_openai.py",
-      "bytes": 28916,
-      "sha256": "f46fe721ee904684cecc0e8cbb1fefd5160163c460098a5ddb268b598f395300"
+      "bytes": 29720,
+      "sha256": "b78e88a73d37dbd54860467f5e5a56c4e8ac4b86edc3ba5a8d98c034f37cfcee"
     },
     {
       "path": "ppt-master/scripts/image_backends/backend_openrouter.py",
-      "bytes": 8423,
-      "sha256": "87c08dd07f8177583fcf554d1bf88a235955322091744649ce0a79e6efea53de"
+      "bytes": 8637,
+      "sha256": "5705f622415fde81df93806dfcd5ba9bf220a90f20722c95f22ddc9392849cd1"
     },
     {
       "path": "ppt-master/scripts/image_backends/backend_qwen.py",
       "bytes": 7558,
-      "sha256": "8aca37c6f1d0b253c9c5f2a9a355bdb8b839dc46ee1cf7cbd40d95c1ddb4554e"
+      "sha256": "95c1792524a956f8434e05c51d39a11c8327c1bec1e6cda7380e90fc7ededc2b"
     },
     {
       "path": "ppt-master/scripts/image_backends/backend_replicate.py",
-      "bytes": 7326,
-      "sha256": "b246ac6365fc0ea51580434ecd45cf63cc7d0db45c0dd84b2cf616b882ec80d4"
+      "bytes": 7318,
+      "sha256": "ca929a887a16f009e5699e10a9596964d9f4fdaf8444f7af91f7eeac443e706b"
     },
     {
       "path": "ppt-master/scripts/image_backends/backend_siliconflow.py",
@@ -1290,8 +1313,8 @@
     },
     {
       "path": "ppt-master/scripts/image_backends/backend_volcengine.py",
-      "bytes": 6930,
-      "sha256": "08bbfa60df9dc78773dd78f092b7f033625d8e4d3d4ad988ba12f4e0110626a3"
+      "bytes": 6943,
+      "sha256": "ba4ba3a3a8a569d0b46ea948517472421a37d9bc4c8fb842f24b0dbe7aa7a4ab"
     },
     {
       "path": "ppt-master/scripts/image_backends/backend_zhipu.py",
@@ -1300,8 +1323,8 @@
     },
     {
       "path": "ppt-master/scripts/image_gen.py",
-      "bytes": 55634,
-      "sha256": "9202137a41d4f86446eddc77403ab0a4438406080a5f8daa36f0337618866065"
+      "bytes": 55666,
+      "sha256": "39e8ccc92cf3a863f50b731e48954f06c603d99c15ce57480a8bcc577417f7fe"
     },
     {
       "path": "ppt-master/scripts/image_search.py",
@@ -1315,8 +1338,8 @@
     },
     {
       "path": "ppt-master/scripts/image_sources/provider_common.py",
-      "bytes": 21856,
-      "sha256": "656553ca493d264608374f7f7b6c08928d65252b0ec29c158158600daf8856f4"
+      "bytes": 22380,
+      "sha256": "18f548ceca1285302092635f9e7cdbecb7ade978c5080445b78c7ed01c5edb09"
     },
     {
       "path": "ppt-master/scripts/image_sources/provider_openverse.py",
@@ -1360,8 +1383,8 @@
     },
     {
       "path": "ppt-master/scripts/narration_sync.py",
-      "bytes": 79634,
-      "sha256": "7952c384433d41734a6f8627b2dcc4e1eae1a6de2d75c26e7b4f8bd87f9461c0"
+      "bytes": 79701,
+      "sha256": "e5acff61437247ebd9de32b6f750618cd54fcd69db3fa6e79cd3756f1c2b662b"
     },
     {
       "path": "ppt-master/scripts/native_payloads.py",
@@ -1370,8 +1393,8 @@
     },
     {
       "path": "ppt-master/scripts/notes_to_audio.py",
-      "bytes": 36966,
-      "sha256": "9277a35f4de5956405ce56f68f4651c5cfff4d585209948bdd6bf624e0a3e46c"
+      "bytes": 37147,
+      "sha256": "f91e52ccf4d2fc516830a6e747455b23f0cc01a01dd251aaaf5d38a1b89c218e"
     },
     {
       "path": "ppt-master/scripts/page_context.py",
@@ -1450,13 +1473,13 @@
     },
     {
       "path": "ppt-master/scripts/pptx_ooxml/ooxml.py",
-      "bytes": 11786,
-      "sha256": "8c102d30dcd2ebd825519a57fa2866e3ebcefece062a652bd9f87cfe57d6b021"
+      "bytes": 12084,
+      "sha256": "3375b0ef22824c753cb3351efa1308745722e819c534191562c1c3329d8e5b7a"
     },
     {
       "path": "ppt-master/scripts/pptx_ooxml/package.py",
-      "bytes": 9548,
-      "sha256": "c0c005c5f0995eaa26462722abf9243a40c2fd575ff5b91fef5d8e724135c956"
+      "bytes": 12656,
+      "sha256": "e3828e1d5341a37e1aa557c38a97e6cbb34bd467176e00b9805ae42474b50d41"
     },
     {
       "path": "ppt-master/scripts/pptx_ooxml/slideshow.py",
@@ -1549,6 +1572,11 @@
       "sha256": "d18110512d5e425bf007f2013ddd7305e209edbf2150f968110671b428a00415"
     },
     {
+      "path": "ppt-master/scripts/pptx_to_svg.py",
+      "bytes": 9562,
+      "sha256": "e4be4ce7e82f3936a73ccfc57df88c395ed06427111dd85a09285a9e85dc8327"
+    },
+    {
       "path": "ppt-master/scripts/pptx_to_svg/__init__.py",
       "bytes": 705,
       "sha256": "1cc801773f8f68cdde2159f53a3e2131e6123f3ea7af11a651bbdb49255b6a6a"
@@ -1600,8 +1628,8 @@
     },
     {
       "path": "ppt-master/scripts/pptx_to_svg/formula_import.py",
-      "bytes": 23158,
-      "sha256": "fe611d278cb34b327cf22f2c39f3481e928a8d8be32961f395f19c328bd78108"
+      "bytes": 27051,
+      "sha256": "368e6dcd95711bedf53fd681d240dbe23b338157ece736ab19df701545e4cbaf"
     },
     {
       "path": "ppt-master/scripts/pptx_to_svg/hyperlinks.py",
@@ -1665,8 +1693,8 @@
     },
     {
       "path": "ppt-master/scripts/pptx_to_svg/slide_to_svg.py",
-      "bytes": 95129,
-      "sha256": "45dcda5ae9385b36d67354ae833cdf68c57620d9f1b17c39f626f593dd646c8c"
+      "bytes": 95175,
+      "sha256": "dfe094f71971357aa2f41b4e87b603e06654a0dd6831133c7393f2a33e55c274"
     },
     {
       "path": "ppt-master/scripts/pptx_to_svg/tbl_to_svg.py",
@@ -1680,13 +1708,8 @@
     },
     {
       "path": "ppt-master/scripts/pptx_to_svg/txbody_to_svg.py",
-      "bytes": 64095,
-      "sha256": "58a830a24247b407d927e2a15482be362bfc7d5f87a32743877d811eb4930d31"
-    },
-    {
-      "path": "ppt-master/scripts/pptx_to_svg.py",
-      "bytes": 9562,
-      "sha256": "e4be4ce7e82f3936a73ccfc57df88c395ed06427111dd85a09285a9e85dc8327"
+      "bytes": 64655,
+      "sha256": "39e14b63416940be66d3e5815fee8050f93da590e59c7953f3d4b637eaf48798"
     },
     {
       "path": "ppt-master/scripts/pptx_transitions.py",
@@ -1710,8 +1733,8 @@
     },
     {
       "path": "ppt-master/scripts/project_management/cli.py",
-      "bytes": 62258,
-      "sha256": "efb94f94e06e82eab4c12b50b021f3d06ba812b6d2075696da2a67b8a9e0aeaa"
+      "bytes": 66509,
+      "sha256": "64373605d4d637400a83fe9d40207ca2fdc20ce158adffbfbe34fdcff65f3310"
     },
     {
       "path": "ppt-master/scripts/project_management/page_context.py",
@@ -1755,13 +1778,8 @@
     },
     {
       "path": "ppt-master/scripts/prompt_audit_manifest.json",
-      "bytes": 102097,
-      "sha256": "44bb971f7a2e3d357abbdb5a251507fef13aa6f3e5c7e8ef1bd30582a7c3ba7c"
-    },
-    {
-      "path": "ppt-master/scripts/README.md",
-      "bytes": 36085,
-      "sha256": "4c2ccca2cc61b00ce12ffda56619a23a71af62ba2ecbcd4312568737b65c4e9a"
+      "bytes": 102232,
+      "sha256": "a154411ed8964939f3ad81a2b251ce5ca9baa868cfc7ed8c631ad8eb657910c6"
     },
     {
       "path": "ppt-master/scripts/register_template.py",
@@ -1800,8 +1818,8 @@
     },
     {
       "path": "ppt-master/scripts/slide_roster.py",
-      "bytes": 1116,
-      "sha256": "3c41b8e4e9388fb08e67b7c307be2fc480b76d2ef1cb635c50fea93a675a0ad0"
+      "bytes": 1308,
+      "sha256": "a4a302b1d3b5b3bb8f8a9554259c912f0db177b94c5cd7bb49b3e0c469a19b8e"
     },
     {
       "path": "ppt-master/scripts/sound_sync.py",
@@ -1809,9 +1827,14 @@
       "sha256": "8e90c388273eb7b6c2ecdf58ac050959372cdbc5ae64e07bbfe07ddfeb134055"
     },
     {
+      "path": "ppt-master/scripts/source_to_md.py",
+      "bytes": 20997,
+      "sha256": "ca5fe28dbb3137135eee1575bd0bdccef60b8d1ed0c2270d0497300b9c6fd216"
+    },
+    {
       "path": "ppt-master/scripts/source_to_md/_batch.py",
-      "bytes": 4629,
-      "sha256": "10cf1e6f1495b608e8a94e22f6f109df66178c82d7508fbcfceb94b1c1fd4017"
+      "bytes": 4999,
+      "sha256": "3e2161c2ed41be0b35c887ffa12544785227d55f7980fb3d162b1f6612069247"
     },
     {
       "path": "ppt-master/scripts/source_to_md/_conversion_profile.py",
@@ -1825,8 +1848,8 @@
     },
     {
       "path": "ppt-master/scripts/source_to_md/doc_to_md.py",
-      "bytes": 72046,
-      "sha256": "4a9d454f20465c28f7e1ce845cacb336924624099b3cba9185cd45ed40c12895"
+      "bytes": 73277,
+      "sha256": "3d511344edc737148121a39e8fb755eb969d407c458f36a1e3cffef76d8fdd1c"
     },
     {
       "path": "ppt-master/scripts/source_to_md/excel_to_md.py",
@@ -1835,23 +1858,18 @@
     },
     {
       "path": "ppt-master/scripts/source_to_md/pdf_to_md.py",
-      "bytes": 76254,
-      "sha256": "e946cb00db36c2a789fb61819ca9ea21915144cf08f6a5f281f273f87ad80f3f"
+      "bytes": 71843,
+      "sha256": "017cc14bbf211a687ed7f95aa215ef01cd8979d3c6082c44a4a9e80a861104ba"
     },
     {
       "path": "ppt-master/scripts/source_to_md/ppt_to_md.py",
-      "bytes": 56652,
-      "sha256": "a9a3a19423053b782206b7848e3912024026533dfc1acbb6ebae2d7044a5a26b"
+      "bytes": 57986,
+      "sha256": "1cac79b30dd30114eb2601fe502197410b09ce81d5223349fa752de5b1a20278"
     },
     {
       "path": "ppt-master/scripts/source_to_md/web_to_md.py",
-      "bytes": 64213,
-      "sha256": "ac4ee56a414664604d7e29173faf01195b9501371ee9929557f1483da7d44ed8"
-    },
-    {
-      "path": "ppt-master/scripts/source_to_md.py",
-      "bytes": 20997,
-      "sha256": "ca5fe28dbb3137135eee1575bd0bdccef60b8d1ed0c2270d0497300b9c6fd216"
+      "bytes": 64883,
+      "sha256": "f1671f38bdfb348261b9bdfb43394e231076fad7a2e9cab03a292898bfe04289"
     },
     {
       "path": "ppt-master/scripts/spec_review/__init__.py",
@@ -1865,8 +1883,8 @@
     },
     {
       "path": "ppt-master/scripts/spec_review/static/app.js",
-      "bytes": 30602,
-      "sha256": "915771c9e784dc176c64929d964b1dcf1f0a5ea765e7d1cf68f161d78102ad60"
+      "bytes": 30978,
+      "sha256": "2f289b0015e8faa2420a52660ba439b03b85bd23755ce32198fc74dd85b589e7"
     },
     {
       "path": "ppt-master/scripts/spec_review/static/index.html",
@@ -1910,18 +1928,18 @@
     },
     {
       "path": "ppt-master/scripts/svg_editor/annotations.py",
-      "bytes": 11791,
-      "sha256": "d603f6f00342854215002f886def1998467738e974eac4f1683832075d9f3437"
+      "bytes": 11952,
+      "sha256": "ca1eca42cd47a55e9b7bb1a64b8056755dbe97b914d75d6bc4d78cecd0072638"
     },
     {
       "path": "ppt-master/scripts/svg_editor/server.py",
-      "bytes": 53642,
-      "sha256": "d5ea5d4fced3bb0a0c4981dcdcea72c1579cabb3d9f1708bb96e1c5db3472307"
+      "bytes": 64871,
+      "sha256": "7d846114e165a645edbb1ffb5b383f1a1e7bb02f2378083f5107f33cc0c96ae1"
     },
     {
       "path": "ppt-master/scripts/svg_editor/static/app.js",
-      "bytes": 148882,
-      "sha256": "66e6a30fb67f3e990ed123f4126998eb0f2e8127c754fc6b1b986d56e5bac1ba"
+      "bytes": 154435,
+      "sha256": "fb3928b977520d74dfcac4326aaede4a30eb3f884929dd494eae65a590f264c3"
     },
     {
       "path": "ppt-master/scripts/svg_editor/static/index.html",
@@ -1950,8 +1968,8 @@
     },
     {
       "path": "ppt-master/scripts/svg_finalize/embed_icons.py",
-      "bytes": 23362,
-      "sha256": "0c15b3b256775c91e5290c24fbb63a4370b6b9deb04c5fa8301ef98bcca28a21"
+      "bytes": 23698,
+      "sha256": "06ccdea2aa69c75db33664073910b1111a70ed717a4822d6bdd389753b2ae34b"
     },
     {
       "path": "ppt-master/scripts/svg_finalize/embed_images.py",
@@ -2000,8 +2018,8 @@
     },
     {
       "path": "ppt-master/scripts/svg_quality/svg_contracts.py",
-      "bytes": 45473,
-      "sha256": "63a51a05890cb4c9b8b0f6f8953876abbd57fca667f3b715f9ba9c2f5cd686b7"
+      "bytes": 45965,
+      "sha256": "2f56a1d7c580ddb31166ddb614e18277f53ee59ebea29c223ddff672ea2fcb98"
     },
     {
       "path": "ppt-master/scripts/svg_quality/xml_support.py",
@@ -2012,6 +2030,11 @@
       "path": "ppt-master/scripts/svg_quality_checker.py",
       "bytes": 1745,
       "sha256": "74ea81c16f850f54051e0c857d62b05da95f241c52b54d29db31b6ece699be15"
+    },
+    {
+      "path": "ppt-master/scripts/svg_to_pptx.py",
+      "bytes": 1102,
+      "sha256": "488942671e34665bfb1d43c6ab2f2b03fe2c23e6576deb7e720e7c54e5a0b787"
     },
     {
       "path": "ppt-master/scripts/svg_to_pptx/__init__.py",
@@ -2035,18 +2058,18 @@
     },
     {
       "path": "ppt-master/scripts/svg_to_pptx/drawingml/context.py",
-      "bytes": 13268,
-      "sha256": "186dffb418e5a021e292526835fcb04893f1512c2fc1d5dc5c97f47d49a2c40f"
+      "bytes": 13454,
+      "sha256": "78a5418384878ac4d175b3dd27d6c5404c412cac97c8986f49292eb3a826161d"
     },
     {
       "path": "ppt-master/scripts/svg_to_pptx/drawingml/converter.py",
-      "bytes": 95251,
-      "sha256": "da464c6f37d3551591d8ad6c0e2bf2f6504eba2f2237f34a34f40ef3f4476b48"
+      "bytes": 98156,
+      "sha256": "79a6605998734f50dc91b740581dd5179afa4db6307f43debff358a4182555f7"
     },
     {
       "path": "ppt-master/scripts/svg_to_pptx/drawingml/elements.py",
-      "bytes": 204143,
-      "sha256": "218c1d204be52a264af26c6111f23b7c8905c9c5efd4aeedc27cf5d5bc21f39f"
+      "bytes": 205376,
+      "sha256": "668205486d6c804028888d8607139d4e6349e70544718ef31a9ac00759891003"
     },
     {
       "path": "ppt-master/scripts/svg_to_pptx/drawingml/font_advances.json",
@@ -2105,8 +2128,8 @@
     },
     {
       "path": "ppt-master/scripts/svg_to_pptx/native_objects/__init__.py",
-      "bytes": 29278,
-      "sha256": "e362ee886e855a79902ead5d60d48c065cab04fbc49692420b6f5247ecdd2650"
+      "bytes": 30739,
+      "sha256": "75bf79290357442d3330a42072b60c8d7933cca779115cb0dfb5181f8d035413"
     },
     {
       "path": "ppt-master/scripts/svg_to_pptx/native_objects/chart_data.py",
@@ -2135,8 +2158,8 @@
     },
     {
       "path": "ppt-master/scripts/svg_to_pptx/native_objects/formula.py",
-      "bytes": 7975,
-      "sha256": "33f63f2b393bd65c63ec971049caa8dfa6f20f32f3f32cb2f6fecf8c015c24c3"
+      "bytes": 9846,
+      "sha256": "ab6ef586c569dacf27aafbd6378feffa923f2554e65dfcc25839c182cbce8202"
     },
     {
       "path": "ppt-master/scripts/svg_to_pptx/native_objects/formula_ast.py",
@@ -2170,8 +2193,8 @@
     },
     {
       "path": "ppt-master/scripts/svg_to_pptx/native_objects/inline_formula.py",
-      "bytes": 11693,
-      "sha256": "f8f05707f3e5067da24c45b9fa01d4e6acd62dba8b8a2b9b8b650f2928c7ac30"
+      "bytes": 11774,
+      "sha256": "b16b6ac14e7a2c4940d3823662f43a1133f123975b67d3d3e7c5358ce814fb1d"
     },
     {
       "path": "ppt-master/scripts/svg_to_pptx/native_objects/marker_attributes.py",
@@ -2205,13 +2228,13 @@
     },
     {
       "path": "ppt-master/scripts/svg_to_pptx/pptx_package/builder.py",
-      "bytes": 344163,
-      "sha256": "55d767fd6144f4365c47a74dea17f6bb5fd984d888c1192d820f041897f7a18d"
+      "bytes": 349628,
+      "sha256": "b807da3b4cadc970997b526f9f1b5cdfd855a30fa2a11fb3d43e233bcf7743ee"
     },
     {
       "path": "ppt-master/scripts/svg_to_pptx/pptx_package/cli.py",
-      "bytes": 158605,
-      "sha256": "725cd8dcaa21cbca6d2baf1eae984b5f25292b5aee37d7ea9ef7ea1729233423"
+      "bytes": 159160,
+      "sha256": "6476ce1cc8ef1805657726093fbce37c964cfd7611a7ba44ee850534ed866a0c"
     },
     {
       "path": "ppt-master/scripts/svg_to_pptx/pptx_package/dimensions.py",
@@ -2279,19 +2302,14 @@
       "sha256": "4f15ca916e1d50bba789203508b0abcaf0919baa0b7aae76fc1e3da5a6f34ae3"
     },
     {
-      "path": "ppt-master/scripts/svg_to_pptx.py",
-      "bytes": 1102,
-      "sha256": "488942671e34665bfb1d43c6ab2f2b03fe2c23e6576deb7e720e7c54e5a0b787"
-    },
-    {
       "path": "ppt-master/scripts/template_import/__init__.py",
       "bytes": 53,
       "sha256": "57d2d35001c1de09f8e739864901d7359688c04413a82be85bc6410579a0a02a"
     },
     {
       "path": "ppt-master/scripts/template_import/manifest.py",
-      "bytes": 30942,
-      "sha256": "7d734ae41b22031a1f212f426396bab9c4a904aa8eb7926ca1382ab032999121"
+      "bytes": 31009,
+      "sha256": "948a34282e17de6cfddac2fe64250a0983ad003e645da9c8aed1725e098268c3"
     },
     {
       "path": "ppt-master/scripts/template_import/native_structure.py",
@@ -2360,8 +2378,8 @@
     },
     {
       "path": "ppt-master/scripts/tests/test_audit_r3_sources.py",
-      "bytes": 28797,
-      "sha256": "d149a8fdc334d956c21c017829ed92244ad3f01844a435689aa3c972f78ebf4c"
+      "bytes": 44442,
+      "sha256": "4be2703e971f8fd48f70505db4ac38b8dcdd5bee7722aca189127b3518718a27"
     },
     {
       "path": "ppt-master/scripts/tests/test_audit_r3_typography.py",
@@ -2430,8 +2448,8 @@
     },
     {
       "path": "ppt-master/scripts/tests/test_edit_native_batch_a.py",
-      "bytes": 21318,
-      "sha256": "10e181c7504a15a58f0b3f6e27c64e40b0bcec61ecde9f13163ee00ce8623215"
+      "bytes": 21679,
+      "sha256": "2b1f842af55f4174b61eb913f8550e3c301f97a64c6275482c2a8e6b8246d181"
     },
     {
       "path": "ppt-master/scripts/tests/test_edit_native_batch_b.py",
@@ -2445,8 +2463,23 @@
     },
     {
       "path": "ppt-master/scripts/tests/test_embed_icons.py",
-      "bytes": 6259,
-      "sha256": "88071004d623d922760b0ba68adcdd635124f73a7bc6df34e0378b268fba0b70"
+      "bytes": 7576,
+      "sha256": "e7df7765f4bf3650b40f71019cce784d55fdccdcef28dedaf0762399efc13574"
+    },
+    {
+      "path": "ppt-master/scripts/tests/test_formula_fallback.py",
+      "bytes": 9637,
+      "sha256": "40ff3eca8be2a17c638d7badcb4ef893dff838d5cf318678b8ef175b5633f50d"
+    },
+    {
+      "path": "ppt-master/scripts/tests/test_formula_import_colors.py",
+      "bytes": 17522,
+      "sha256": "b19d5b43defab12ccea6f6929741c553fdb764dc751168ac1869868b4a596c89"
+    },
+    {
+      "path": "ppt-master/scripts/tests/test_formula_roundtrip_identity.py",
+      "bytes": 5053,
+      "sha256": "fecd8d87b3ee1e37043797d4515a22225ea435da5e15bf220470eeb16e624b8f"
     },
     {
       "path": "ppt-master/scripts/tests/test_image_backend_tencent.py",
@@ -2454,9 +2487,14 @@
       "sha256": "aa419318b8e4c8a9f29f7573cf4e56c22ee83afe6165dcbf2acad6ce1b9fa630"
     },
     {
+      "path": "ppt-master/scripts/tests/test_image_gen_manifest.py",
+      "bytes": 2168,
+      "sha256": "eb681e2dd515ddab1f55d3bfb5f5235c92e98c2293bcb879e489478828c25609"
+    },
+    {
       "path": "ppt-master/scripts/tests/test_image_search.py",
-      "bytes": 9340,
-      "sha256": "f0ae791856dee858a346741c1de325c4f8bec48c3bc3ba936f66914cd2a1fbef"
+      "bytes": 11266,
+      "sha256": "83ce7ef90a45b6494d68167dfe901a6ae410a4888c9a06034a50cb1313a99fd9"
     },
     {
       "path": "ppt-master/scripts/tests/test_local_server_security.py",
@@ -2479,6 +2517,16 @@
       "sha256": "53aa52120161e40d9d88d7691e3597685f836c4c6e5a175103e4b3e8aab0ffb6"
     },
     {
+      "path": "ppt-master/scripts/tests/test_native_chart_part_allocation.py",
+      "bytes": 13004,
+      "sha256": "fb4fdfa189ca1340ab48fcfa28a5b05a2f46b3921bc6c1f320334a5338e8d359"
+    },
+    {
+      "path": "ppt-master/scripts/tests/test_native_chart_roundtrip_identity.py",
+      "bytes": 11522,
+      "sha256": "9c95be2cec9537168cb5d01b1999ae2cb395ac64328168d594ce2939c9bef2a9"
+    },
+    {
       "path": "ppt-master/scripts/tests/test_native_chart_table_parity.py",
       "bytes": 28329,
       "sha256": "36fc6325182678607b57c685a25856b1ef1efaccf9b910cf3ff852d1b628a98a"
@@ -2487,6 +2535,11 @@
       "path": "ppt-master/scripts/tests/test_native_export_guards.py",
       "bytes": 36901,
       "sha256": "053524c1ccff21642c2878ccfd39f6156d7da3ab07964134a25aa5139bc69b53"
+    },
+    {
+      "path": "ppt-master/scripts/tests/test_pdf_content_preservation.py",
+      "bytes": 5264,
+      "sha256": "802baa40c1d4db3e2f997172a0eacaa47495c59ccdec0be904a7c24bf1e28e86"
     },
     {
       "path": "ppt-master/scripts/tests/test_pdf_header_footer_position.py",
@@ -2509,6 +2562,16 @@
       "sha256": "a4d941449fd8a2801d5f4204e1abda3c1d88fe5377032e43ba88e82ceee3bf48"
     },
     {
+      "path": "ppt-master/scripts/tests/test_roundtrip_morph_passthrough.py",
+      "bytes": 13201,
+      "sha256": "0b44f437a39b1a914963b529db36322344296a27f6757a83cf94a05fe9695631"
+    },
+    {
+      "path": "ppt-master/scripts/tests/test_roundtrip_text_body_move.py",
+      "bytes": 18912,
+      "sha256": "191e7d668dcce7fabe465e9689d3ddb5bb84cd77c49c44d73e67fea884f6a9e3"
+    },
+    {
       "path": "ppt-master/scripts/tests/test_slice_images.py",
       "bytes": 23523,
       "sha256": "4241ef224d0e370ec7e1c278f8b22548cc16927683247e47f2946ec4c077e1ae"
@@ -2525,28 +2588,28 @@
     },
     {
       "path": "ppt-master/scripts/tests/test_source_to_md_cli.py",
-      "bytes": 20901,
-      "sha256": "25e3114251629acaa11251e83b757a4b2a7f1940512965b7ba360cd69a492571"
+      "bytes": 24472,
+      "sha256": "5246cb57d603a4e850e1a0974d3dd1c985fd5049c8b31b268e6cff5cba304928"
     },
     {
       "path": "ppt-master/scripts/tests/test_source_to_md_content_loss_docx.py",
-      "bytes": 6482,
-      "sha256": "a5ea1e7a2f49fed187185c79bc9709fb2139dcc85a782006f04b4272bfafdd94"
+      "bytes": 14173,
+      "sha256": "85023b2472377c083cfcb1b9f6478b69c361bcecaa3a4378a789c78939ec6ade"
     },
     {
       "path": "ppt-master/scripts/tests/test_source_to_md_content_loss_excel.py",
-      "bytes": 8269,
-      "sha256": "21cfffe4a9e1bc833d1f6494dfd012b442e8f56088bfbe1c8fd04c2e2f6bb981"
+      "bytes": 11048,
+      "sha256": "cf3993f080c89e43aa54f74414ac65d8fe726ac66628cc0b33389f04c7023af8"
     },
     {
       "path": "ppt-master/scripts/tests/test_source_to_md_content_loss_pptx.py",
-      "bytes": 7167,
-      "sha256": "beeb7beb869cecdcf4031906e6812e53a6dc22a54918012d21a47bc1ac301549"
+      "bytes": 7844,
+      "sha256": "bf75b78803e3cf2cc8838a347bd272f97afffbbc9e44bc9a4a9a011eb9ec9017"
     },
     {
       "path": "ppt-master/scripts/tests/test_source_to_md_content_loss_web.py",
-      "bytes": 5509,
-      "sha256": "13e696bbf900d6c2ee5d8e753ee4abbcf1e2474d9d4e53311af2ac2dc5bef3fa"
+      "bytes": 7293,
+      "sha256": "ac19b87f76326f9d9917084d954ed4132a752eff737ea5a6fedebc5dc5c2bb44"
     },
     {
       "path": "ppt-master/scripts/tests/test_spec_lock_forbidden.py",
@@ -2560,13 +2623,13 @@
     },
     {
       "path": "ppt-master/scripts/tests/test_svg_editor_server.py",
-      "bytes": 2458,
-      "sha256": "8e628630c9fe43b22fa8ab14926929721752e9b902b1b659c9cfa0f25da54c60"
+      "bytes": 11090,
+      "sha256": "2fbd69bf09218583f5f637fe016c9afb51cbf5bd98c190636efd6237227b5746"
     },
     {
       "path": "ppt-master/scripts/tests/test_svg_quality_checker.py",
-      "bytes": 21651,
-      "sha256": "c01cc09290c2c3291563492c26a09576b5b9bcdfff1ccafce8faffb84b27eb9c"
+      "bytes": 22689,
+      "sha256": "919d04d86f19608abcbb3f794af79d82455e27de440a3e621217b87cc86b2f47"
     },
     {
       "path": "ppt-master/scripts/tests/test_template_flow_batch1.py",
@@ -2580,13 +2643,13 @@
     },
     {
       "path": "ppt-master/scripts/tests/test_template_flow_batch4.py",
-      "bytes": 12437,
-      "sha256": "de86c1f7f3002adbfc72c3f309f4e66ee7deeec768800d6b7fb713faa057eb81"
+      "bytes": 13012,
+      "sha256": "dbe2dac44d92ce63bd1c9c02fb97a654b8bfa856c6d1cebab1e1320349235de9"
     },
     {
       "path": "ppt-master/scripts/tests/test_text_baseline.py",
-      "bytes": 15563,
-      "sha256": "9f583d8ab5d59c05777df69ff4cdcf6e00758649383ff17772403b68ee8fc93f"
+      "bytes": 15720,
+      "sha256": "81169ccd021e57cb94174fce682aa5d4031d39a13e7b7f261d06286402db0e43"
     },
     {
       "path": "ppt-master/scripts/tests/test_text_baseline_metadata.py",
@@ -2600,13 +2663,13 @@
     },
     {
       "path": "ppt-master/scripts/tests/test_text_measure.py",
-      "bytes": 19876,
-      "sha256": "b2d5d81f97af705f658db896012ecb50d21f1f8975df94b30b1bed4b3a6977b0"
+      "bytes": 20515,
+      "sha256": "28040aec4b50bf12c737964cb906fd48a85a961714337515d85f34746e0e7ca1"
     },
     {
       "path": "ppt-master/scripts/tests/test_text_overflow_import.py",
-      "bytes": 9262,
-      "sha256": "354eeda906f865d848e53109a82993d63f852387ce6ab68ec99bb0af320845b5"
+      "bytes": 9942,
+      "sha256": "3fd35256bcaed21799b11e9ff9561af6c1a325fc3f8e2428153204d1b502d17a"
     },
     {
       "path": "ppt-master/scripts/tests/test_update_spec.py",
@@ -2615,8 +2678,8 @@
     },
     {
       "path": "ppt-master/scripts/tests/test_video_subtitles.py",
-      "bytes": 3620,
-      "sha256": "65a2f5ed302beabd9d92e47c7747ca6948dbbc81f0c208f7c4ac01bbc2c01ea1"
+      "bytes": 4367,
+      "sha256": "88130d7f63f611619a0778785c3edc7b8f7378bf69ccff3250e7e51eb9f3633f"
     },
     {
       "path": "ppt-master/scripts/tests/test_web_to_md_security.py",
@@ -2690,8 +2753,8 @@
     },
     {
       "path": "ppt-master/scripts/video_subtitles.py",
-      "bytes": 14000,
-      "sha256": "812003660ae8381fc22e22d60beafd54921da0eae264953299afbe439dfebec9"
+      "bytes": 14053,
+      "sha256": "63936086fb328d9e6b9897d0b2f452d14e61665b18913518514691c68997664b"
     },
     {
       "path": "ppt-master/scripts/visual_review.py",
@@ -2719,19 +2782,19 @@
       "sha256": "e5dfc5ae924136a5b756e0db8aa641cbef571aca7126fe0a6935101c1f7b13b0"
     },
     {
-      "path": "ppt-master/SKILL.md",
-      "bytes": 10185,
-      "sha256": "5f1502e2e0d68964c4ab8c37c434cb88514bea2e1147119b5bff83a9435b84ac"
+      "path": "ppt-master/templates/README.md",
+      "bytes": 6334,
+      "sha256": "f135793cacddbcef39d213060ba5070b36883f6f7b0d039e73a1fe533ebc2aaa"
     },
     {
-      "path": "ppt-master/SPONSORS.md",
-      "bytes": 4546,
-      "sha256": "9e92024dded5fcc02c8fdb5f8911c7013e304ddbd4a171b3321c1013daf89dd9"
+      "path": "ppt-master/templates/VISUALIZATION_TEMPLATE_AUTHORING.md",
+      "bytes": 24068,
+      "sha256": "c9926fc60e387be5a391b007b780effb9aa2351d293d76b3ddd75e7fe732327e"
     },
     {
-      "path": "ppt-master/SPONSORS_CN.md",
-      "bytes": 4284,
-      "sha256": "1b84fd48e0ae8f29ad903979c77797604a51addd5ed438433d4239168277e6c3"
+      "path": "ppt-master/templates/brands/README.md",
+      "bytes": 2083,
+      "sha256": "f265b4d9ecd1a7d9ab69fb317cf3bde1147bd8b8158d1c83387391811126289d"
     },
     {
       "path": "ppt-master/templates/brands/accenture/templates/design_spec.md",
@@ -2839,11 +2902,6 @@
       "sha256": "233bbf9753892d1359e37a4d94706c8eab2c76e09e8d57860e31e81993e40cde"
     },
     {
-      "path": "ppt-master/templates/brands/README.md",
-      "bytes": 2083,
-      "sha256": "f265b4d9ecd1a7d9ab69fb317cf3bde1147bd8b8158d1c83387391811126289d"
-    },
-    {
       "path": "ppt-master/templates/brands/tencent/templates/design_spec.md",
       "bytes": 3804,
       "sha256": "1442750a3548bb7842b238a7131c0adc01f12b027a49759ceba331f2846aafdc"
@@ -2855,48 +2913,48 @@
     },
     {
       "path": "ppt-master/templates/brands/zcare-rescue/images/zcare_badge.png",
-      "bytes": 657578,
-      "sha256": "fbbc907aad51fb9013b4a77f0d815eb6ad27c569a75870e69c936f5d20d27468"
+      "bytes": 198902,
+      "sha256": "beeab25cad9ff1dccda85f68fc6885ba05159071db0f425da4c45cc337c632fc"
     },
     {
       "path": "ppt-master/templates/brands/zcare-rescue/images/zcare_fullname_white.png",
-      "bytes": 166466,
-      "sha256": "46e95883d6b9d5d63dcf4fc3b937433e50d85edae61333a0e229af914eedfdce"
+      "bytes": 56089,
+      "sha256": "ab1865f444cf0f757f97c24627c7a0e36e6964fcbbe9dc257f8eb1417d373f7c"
     },
     {
       "path": "ppt-master/templates/brands/zcare-rescue/images/zcare_lockup_horizontal.png",
-      "bytes": 400586,
-      "sha256": "a2af8b766bb5284ad2dc2d3ccced91964261ad7352f74fe0bc53d77c84c029d4"
+      "bytes": 121171,
+      "sha256": "1f851737240fbbfa7c8958588d40c125f270f16f03cca7276991a74a4de9cec9"
     },
     {
       "path": "ppt-master/templates/brands/zcare-rescue/images/zcare_lockup_horizontal_white.png",
-      "bytes": 395558,
-      "sha256": "41ea488b6be6c3bd49753814ec5612ed77fc91d5e1842b5fb805c85b66071109"
+      "bytes": 121532,
+      "sha256": "1491c62fb95a267bee8a19360650b8c62dbed6406c75e77533e9abaf4bd80c49"
     },
     {
       "path": "ppt-master/templates/brands/zcare-rescue/images/zcare_lockup_vertical.png",
-      "bytes": 798900,
-      "sha256": "812f19742f16c508e7b782c9fe57219243da3001557282f6fe695df6c83db94d"
+      "bytes": 234804,
+      "sha256": "c8bce8a1cd43a49b668cdb0652f992a16a6135a55d92c40013a9a6fa73abff31"
     },
     {
       "path": "ppt-master/templates/brands/zcare-rescue/images/zcare_mark_navy.png",
-      "bytes": 267376,
-      "sha256": "fee782d636f046edf5f88557b1f4cedc57c1a6b5daf251cde40010a3b483652e"
+      "bytes": 79794,
+      "sha256": "0122644e841a289ff5f06772421ca2838502f91eff2bd5ac20d66c7fd6b10786"
     },
     {
       "path": "ppt-master/templates/brands/zcare-rescue/images/zcare_mark_white.png",
-      "bytes": 212622,
-      "sha256": "2bb801bdf6280be98125ec4b0f0feb2e17daa30bfba0e2179fe1c0188e7abd77"
+      "bytes": 70572,
+      "sha256": "3e6e76ad72c5429c0a3a6e74d9fc1cf1132d48c61b68b4ee58f28ee617a34eeb"
     },
     {
       "path": "ppt-master/templates/brands/zcare-rescue/images/zcare_water_badge.png",
-      "bytes": 397136,
-      "sha256": "c2be9198ad48d0f0bb7f520638f831f912a579013486897b4e14b8821b7f62fe"
+      "bytes": 114101,
+      "sha256": "a6d985c987bb4bedb39fcf3c74a04787988cc1cdb1faa291853bfc076764dfd9"
     },
     {
       "path": "ppt-master/templates/brands/zcare-rescue/images/zcare_wordmark_white.png",
-      "bytes": 122311,
-      "sha256": "abb2f28a102b79b533d1acd80ae0c16f4581a16f277847ed4b9627e2cf76b15c"
+      "bytes": 30125,
+      "sha256": "65a930cf1b1eb713279be7414e99b2f77466792e20eca84525bdff720bfb4916"
     },
     {
       "path": "ppt-master/templates/brands/zcare-rescue/templates/design_spec.md",
@@ -2952,6 +3010,11 @@
       "path": "ppt-master/templates/brands/中汽研/templates/design_spec.md",
       "bytes": 3664,
       "sha256": "242654a94a5dd14382099da3c98b6943bed5d7dfabd9a6c56573776797c69e41"
+    },
+    {
+      "path": "ppt-master/templates/charts/README.md",
+      "bytes": 3455,
+      "sha256": "9e7bda58f4d93e22d69d7b96057ab203e1c66cad5ee7d8d091e36b495b2d17f8"
     },
     {
       "path": "ppt-master/templates/charts/area_chart.svg",
@@ -3084,11 +3147,6 @@
       "sha256": "677cb96c74210ce733fa1e0d3c9247d51d24e1f6ebf0ba36e398931ebd48a9f6"
     },
     {
-      "path": "ppt-master/templates/charts/README.md",
-      "bytes": 3455,
-      "sha256": "9e7bda58f4d93e22d69d7b96057ab203e1c66cad5ee7d8d091e36b495b2d17f8"
-    },
-    {
       "path": "ppt-master/templates/charts/sankey_chart.svg",
       "bytes": 12974,
       "sha256": "3d655bd0cecee9f6a970dedaac36a403aceec54358ea34e3988b0dae82abc44a"
@@ -3134,14 +3192,14 @@
       "sha256": "4b7559c093fe44490f1006d85877b57e55ac08ebcc5bce8a8637fc8b8f550ff3"
     },
     {
-      "path": "ppt-master/templates/decks/decks_index.json",
-      "bytes": 559,
-      "sha256": "2bb688d4bb5e94d98c5ebd9a049a05d89df644031c14f37594c96af791c29117"
-    },
-    {
       "path": "ppt-master/templates/decks/README.md",
       "bytes": 4711,
       "sha256": "0195dc0fb602521513f9c0bb3f1e5aa4c246a081fdaf99ba7e1e50347db4ba7e"
+    },
+    {
+      "path": "ppt-master/templates/decks/decks_index.json",
+      "bytes": 559,
+      "sha256": "2bb688d4bb5e94d98c5ebd9a049a05d89df644031c14f37594c96af791c29117"
     },
     {
       "path": "ppt-master/templates/decks/中国电信/images/footer_ribbon.png",
@@ -3247,6 +3305,16 @@
       "path": "ppt-master/templates/design_spec_reference.md",
       "bytes": 15840,
       "sha256": "6742b209165cf5f4b11689d9ec047d80f73064de3542fbcbfa3e4281bc2ac0f2"
+    },
+    {
+      "path": "ppt-master/templates/icons/README.md",
+      "bytes": 5757,
+      "sha256": "02f49d961e061120d96b8371475d07f335791a4024d0cad89283e8a4093499de"
+    },
+    {
+      "path": "ppt-master/templates/icons/THIRD_PARTY_NOTICES.md",
+      "bytes": 5782,
+      "sha256": "3ebee5443665936ec90c9dc32641e7b5def0465ac8d215df901a96b6e202f11d"
     },
     {
       "path": "ppt-master/templates/icons/chunk-filled/a.svg",
@@ -14042,11 +14110,6 @@
       "path": "ppt-master/templates/icons/phosphor-duotone/youtube-logo.svg",
       "bytes": 1172,
       "sha256": "3d3bc3863dd5b7354551f5391bc9a03edd7ec9ac79f3cb30efd48b2905ae7c95"
-    },
-    {
-      "path": "ppt-master/templates/icons/README.md",
-      "bytes": 5757,
-      "sha256": "02f49d961e061120d96b8371475d07f335791a4024d0cad89283e8a4093499de"
     },
     {
       "path": "ppt-master/templates/icons/simple-icons/1001tracklists.svg",
@@ -63389,9 +63452,9 @@
       "sha256": "be059943605c7822562e896e423336d4744354d3af85dcb5a8f659753f2bafb9"
     },
     {
-      "path": "ppt-master/templates/icons/THIRD_PARTY_NOTICES.md",
-      "bytes": 5782,
-      "sha256": "3ebee5443665936ec90c9dc32641e7b5def0465ac8d215df901a96b6e202f11d"
+      "path": "ppt-master/templates/layouts/README.md",
+      "bytes": 5313,
+      "sha256": "7a885106b2775ab4a18870157b79fef7605526f484f7d17f4378fcd865ae0ac7"
     },
     {
       "path": "ppt-master/templates/layouts/editorial_bleed/templates/01_hero_full.svg",
@@ -63689,11 +63752,6 @@
       "sha256": "ced53073975856a9c2545f1e9997636f2cce259f6bf9f26cdea4593e570294a6"
     },
     {
-      "path": "ppt-master/templates/layouts/README.md",
-      "bytes": 5313,
-      "sha256": "7a885106b2775ab4a18870157b79fef7605526f484f7d17f4378fcd865ae0ac7"
-    },
-    {
       "path": "ppt-master/templates/layouts/report_core/templates/01_cover.svg",
       "bytes": 1515,
       "sha256": "1e98d7f3249b73319481af490d28c58e37b81c1a3b406ed1c2f847b8c40e3125"
@@ -63869,11 +63927,6 @@
       "sha256": "7569abc602ad1e1c5ec3b485d325710e9e0ba94ac31eb2e5f0185bd42ecac620"
     },
     {
-      "path": "ppt-master/templates/README.md",
-      "bytes": 6334,
-      "sha256": "f135793cacddbcef39d213060ba5070b36883f6f7b0d039e73a1fe533ebc2aaa"
-    },
-    {
       "path": "ppt-master/templates/scaffolds/design_spec.md",
       "bytes": 3137,
       "sha256": "46bb755a0e0929780795f120c376b14e18d13e3ea57cdcde0153c01cac97938b"
@@ -63892,6 +63945,21 @@
       "path": "ppt-master/templates/schemas/spec_lock.schema.json",
       "bytes": 12348,
       "sha256": "c99fded135143c4b918ab99f3230bf86fbc4036f90bf88339ccbb694c67e7202"
+    },
+    {
+      "path": "ppt-master/templates/sounds/CC0-1.0.txt",
+      "bytes": 7169,
+      "sha256": "f4e7f373b9b996950337e8d41a4a2939c2d90b7725e9baf3d5084a22717ad328"
+    },
+    {
+      "path": "ppt-master/templates/sounds/README.md",
+      "bytes": 2777,
+      "sha256": "699188db5325109d808f5decc2d02ba8f99a436f13a519617b288bba2e59f59f"
+    },
+    {
+      "path": "ppt-master/templates/sounds/THIRD_PARTY_NOTICES.md",
+      "bytes": 3275,
+      "sha256": "9a21083354651d65e25cb2069ebfd0947a71efc3b992db8167a6a2108c92ca42"
     },
     {
       "path": "ppt-master/templates/sounds/bigsoundbank/0572.wav",
@@ -64067,11 +64135,6 @@
       "path": "ppt-master/templates/sounds/bigsoundbank/3238.wav",
       "bytes": 189366,
       "sha256": "296e1e2349ade519c02956429b135b85401b91384dd1fdd7e8edb3e0d18d5816"
-    },
-    {
-      "path": "ppt-master/templates/sounds/CC0-1.0.txt",
-      "bytes": 7169,
-      "sha256": "f4e7f373b9b996950337e8d41a4a2939c2d90b7725e9baf3d5084a22717ad328"
     },
     {
       "path": "ppt-master/templates/sounds/kenney-interface/back_001.wav",
@@ -64829,11 +64892,6 @@
       "sha256": "82b22434443d3824cdecd321844ff9cfff212ecf650cc68cd7339b4db2b1bc1e"
     },
     {
-      "path": "ppt-master/templates/sounds/README.md",
-      "bytes": 2777,
-      "sha256": "699188db5325109d808f5decc2d02ba8f99a436f13a519617b288bba2e59f59f"
-    },
-    {
       "path": "ppt-master/templates/sounds/sound-vocabulary.md",
       "bytes": 17678,
       "sha256": "bb75eed2cb0b8d2c44f27cf032ee2a9153679967643818141751de5098e9b9ad"
@@ -64844,14 +64902,14 @@
       "sha256": "58581cb2dfab9ed79f1424c874bd342241da3046f4e95c5c1f0f7c8c5e131b67"
     },
     {
-      "path": "ppt-master/templates/sounds/THIRD_PARTY_NOTICES.md",
-      "bytes": 3275,
-      "sha256": "9a21083354651d65e25cb2069ebfd0947a71efc3b992db8167a6a2108c92ca42"
-    },
-    {
       "path": "ppt-master/templates/spec_lock_reference.md",
       "bytes": 10091,
       "sha256": "79d5bb347b27d516c978aec08ea012f85a792d0001654bd81d5836cb2dcdbdbf"
+    },
+    {
+      "path": "ppt-master/templates/styles/README.md",
+      "bytes": 4729,
+      "sha256": "2de6c526ceb0025acf9e8d8bc78167d49f8720f9b4f3a3c9d37ec30d298d4506"
     },
     {
       "path": "ppt-master/templates/styles/academic-research/templates/design_spec.md",
@@ -64904,11 +64962,6 @@
       "sha256": "8a73b0ee7b5c067bb1b2e870ce86167814e29a7891be0a727b040c2d53bd40ec"
     },
     {
-      "path": "ppt-master/templates/styles/README.md",
-      "bytes": 4729,
-      "sha256": "2de6c526ceb0025acf9e8d8bc78167d49f8720f9b4f3a3c9d37ec30d298d4506"
-    },
-    {
       "path": "ppt-master/templates/styles/science-explainer/templates/design_spec.md",
       "bytes": 10353,
       "sha256": "5b8876f59a7c306d499cc29880a8b4e87a7e120376e96d48cd8dbb51a419c50c"
@@ -64932,6 +64985,11 @@
       "path": "ppt-master/templates/styles/workshop-teaching/templates/design_spec.md",
       "bytes": 9423,
       "sha256": "b4b72cb397f2241d4c7fb72963ab5e8dce4306b828dc3057b22ddccb9062f822"
+    },
+    {
+      "path": "ppt-master/templates/tables/README.md",
+      "bytes": 3561,
+      "sha256": "e7e4e664c322d14b636075669104cadd571f2fb1cadfde6cb001276c1750766b"
     },
     {
       "path": "ppt-master/templates/tables/comparison_matrix.svg",
@@ -64959,11 +65017,6 @@
       "sha256": "2c66339209174da417409431295f712f745f530752ed99050692b6ff300e2261"
     },
     {
-      "path": "ppt-master/templates/tables/README.md",
-      "bytes": 3561,
-      "sha256": "e7e4e664c322d14b636075669104cadd571f2fb1cadfde6cb001276c1750766b"
-    },
-    {
       "path": "ppt-master/templates/tables/record_table.svg",
       "bytes": 8749,
       "sha256": "cf387cc962e5b021836f07cc76b5a6a62a39a3f4a5576c2ad441ada2103ea64f"
@@ -64979,9 +65032,9 @@
       "sha256": "c1926182749eb42c4ea3d1a9a46ce776f282f10d3bb44e7c39a3a76b756f03c6"
     },
     {
-      "path": "ppt-master/templates/VISUALIZATION_TEMPLATE_AUTHORING.md",
-      "bytes": 24068,
-      "sha256": "c9926fc60e387be5a391b007b780effb9aa2351d293d76b3ddd75e7fe732327e"
+      "path": "ppt-master/workflows/create-template.md",
+      "bytes": 41422,
+      "sha256": "76a04c990c6373a979e700dea3c6341e8e2110935f62d680b77c17e7b0f31c08"
     },
     {
       "path": "ppt-master/workflows/create-template/create-brand.md",
@@ -65004,19 +65057,14 @@
       "sha256": "864057a58be3900523cc4aa06b3d7375cd06c2f609068c5a9332a92972c4282c"
     },
     {
-      "path": "ppt-master/workflows/create-template.md",
-      "bytes": 41380,
-      "sha256": "ac2213c6135d7bd998671b2343018ff99be8c446be24bf62c963527b7e546113"
-    },
-    {
       "path": "ppt-master/workflows/edit-native-pptx.md",
       "bytes": 19939,
       "sha256": "23e5793697095523311cee736b3192637b7bb62a7cb09a545b805cd4059ee7cf"
     },
     {
       "path": "ppt-master/workflows/generate-pptx.md",
-      "bytes": 46639,
-      "sha256": "176733cc0a1fe3d5d1df22ce18d62991a5c4fc9243810892b918e50904994289"
+      "bytes": 46848,
+      "sha256": "5548282992edfe5b9190188c3cc80bdfb9697e3c64d2d31b4f0b635d34138d86"
     },
     {
       "path": "ppt-master/workflows/governance/failure-recovery.md",
@@ -65030,13 +65078,13 @@
     },
     {
       "path": "ppt-master/workflows/profiles/beautify-pptx.md",
-      "bytes": 20866,
-      "sha256": "72a23aec67663eaf115a06828fe899c73ed6189bdcff14acc15aa45fd0ba777e"
+      "bytes": 20938,
+      "sha256": "423e863684ab00dabb750c342bf72bef923b19e7de67f57b4232ed700453ec65"
     },
     {
       "path": "ppt-master/workflows/profiles/image-to-pptx.md",
-      "bytes": 15184,
-      "sha256": "05f0b6fcc42f958bfa228f581a867635da14195dc6e30ea1b7dd82c430340a98"
+      "bytes": 15613,
+      "sha256": "e6277aff205c19b40a1b83631876c58a96384b7c4963bf90fcfdb3bd0c7cfc34"
     },
     {
       "path": "ppt-master/workflows/profiles/quick-generate.md",
@@ -65060,13 +65108,13 @@
     },
     {
       "path": "ppt-master/workflows/stages/generate-audio.md",
-      "bytes": 15151,
-      "sha256": "5625927527867acc6833923534f906b5a4bfcd4188080e91bb883a7f576f9582"
+      "bytes": 15140,
+      "sha256": "fb4306a184334ffb92a277a2c6c342248c41693f4601529e1bbd27e18f5db84b"
     },
     {
       "path": "ppt-master/workflows/stages/live-preview.md",
-      "bytes": 3602,
-      "sha256": "bdf988fd4a4cb4bc736a54bbee3500fe1b7f22a0b1db4ddf21c6452fd73f5c5b"
+      "bytes": 3597,
+      "sha256": "913a6d09d84d36d9cb5bd2356b456a4bb721494bfff054a4aaa36d77bb2772da"
     },
     {
       "path": "ppt-master/workflows/stages/refine-spec.md",
@@ -65075,8 +65123,8 @@
     },
     {
       "path": "ppt-master/workflows/stages/resume-execute.md",
-      "bytes": 6471,
-      "sha256": "1cca24f6d7a950af98058b588da39477de5bd13f12a0f8992d79e2b4345a30bf"
+      "bytes": 6488,
+      "sha256": "b1b2051515a4b17c57574aa550f651a1db5a4e25a9dc6e82474672cc9a9e1105"
     },
     {
       "path": "ppt-master/workflows/stages/topic-research.md",
