@@ -51,6 +51,46 @@ def make_deck(path, notes=("已有讲稿", "")):
 
 
 class NotesEditorTests(unittest.TestCase):
+    def test_save_preserves_slide_part_names_after_deletion_or_reordering(self):
+        cases = [
+            (("旧稿 1", "旧稿 2", "旧稿 3"), (3,)),
+            (("旧稿 1", "旧稿 2", "旧稿 3"), (2, 3)),
+            ((None, None, None), (2, 3)),
+            (("旧稿 1", None, "旧稿 3"), (3, 2, 1)),
+        ]
+        for notes, order in cases:
+            with self.subTest(notes=notes, order=order), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                source = make_deck(root / "source.pptx", notes)
+                deck = Presentation(source)
+                slide_ids = deck.slides._sldIdLst
+                original_ids = list(slide_ids)
+                for index, slide_id in enumerate(original_ids, 1):
+                    slide_ids.remove(slide_id)
+                    if index not in order:
+                        deck.part.drop_rel(slide_id.rId)
+                for index in order:
+                    slide_ids.append(original_ids[index - 1])
+                deck.save(source)
+                before = source.read_bytes()
+                edits = {index: f"新讲稿 {index}" for index in range(1, len(order) + 1)}
+
+                result = save_ppt_notes(source, edits, root / "notes.pptx")
+
+                self.assertEqual(source.read_bytes(), before)
+                pages = read_ppt_notes(result["pptx"])
+                self.assertEqual([page["title"] for page in pages], [f"主题 {index}" for index in order])
+                self.assertEqual([page["notes"] for page in pages], list(edits.values()))
+                with ZipFile(source) as old, ZipFile(result["pptx"]) as new:
+                    slide_names = {name for name in old.namelist() if name.startswith("ppt/slides/slide")}
+                    self.assertEqual(slide_names, {name for name in new.namelist() if name.startswith("ppt/slides/slide")})
+                    for name in slide_names:
+                        self.assertEqual(old.read(name), new.read(name), name)
+                    for index, original_index in enumerate(order, 1):
+                        if notes[original_index - 1] is not None:
+                            rels = f"ppt/slides/_rels/slide{original_index}.xml.rels"
+                            self.assertEqual(old.read(rels), new.read(rels), rels)
+
     def test_first_notes_master_is_created_without_changing_slide_bytes(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

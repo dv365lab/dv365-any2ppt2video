@@ -18,6 +18,7 @@ from zipfile import ZipFile, ZIP_DEFLATED
 
 from pptx import Presentation
 from pptx.enum.shapes import MSO_SHAPE_TYPE, PP_PLACEHOLDER
+from pptx.opc.constants import RELATIONSHIP_TYPE as RT
 
 from .llm import LLMClient, LLMConfig
 from .planning import Planner, validate_notes
@@ -67,6 +68,12 @@ def save_ppt_notes(source, edits: dict[int, str], output=None):
     if not isinstance(edits, dict):
         raise ValueError("edits 必须是 {1-based 页码: 备注文本} 字典")
     deck = Presentation(source)
+    # First access to deck.slides renumbers slide parts. Restore their original
+    # names so the Notes-only merge keeps native relationships and types valid.
+    slide_names = {rel.target_part: rel.target_part.partname for rel in deck.part.rels.values()
+                   if rel.reltype == RT.SLIDE}
+    for page in deck.slides:
+        page.part.partname = slide_names[page.part]
     for index, text in edits.items():
         if type(index) is not int or not 1 <= index <= len(deck.slides) or not isinstance(text, str):
             raise ValueError("备注编辑页码超出范围，或备注不是文本")
