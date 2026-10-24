@@ -134,6 +134,8 @@ def validate_outline(data: dict[str, Any], source_ids: set[str], slide_count: in
                 raise ValueError(f"第 {index} 页 visual_kind={slide['visual_kind']} 与 layout={slide['layout']} 冲突；"
                                  "图示型大纲页需要 layout=content。若使用原生 two_column 文字栏，visual_kind 必须为 none")
             item.update(visual_kind=slide["visual_kind"], visual_goal=_text(slide.get("visual_goal", ""), "visual_goal", minimum=0, maximum=160))
+        if slide.get("asset_id") and item.get("visual_kind") == "image":
+            item["asset_id"] = _text(slide["asset_id"], "asset_id", maximum=80)
         if 'learning_unit_ids' in slide:
             item['learning_unit_ids'] = ([] if slide['slide_type'] != 'content' and slide['learning_unit_ids'] == [] else
                                          _refs(slide['learning_unit_ids'], unit_ids, 'learning_unit_ids'))
@@ -432,6 +434,64 @@ def validate_slide(data: dict[str, Any], source_ids: set[str], expected: dict[st
             "notes": validate_notes(data.get("notes"), notes_min_chars)}
 
 
+def _split_long_bullets(bullets: Any, max_chars: int, max_count: int) -> Any:
+    """Split an over-long bullet at a clause boundary when another bullet fits; never drops text."""
+    if not isinstance(bullets, list) or not all(isinstance(item, str) for item in bullets):
+        return bullets
+    result = list(bullets)
+    changed = True
+    while changed and len(result) < max_count:
+        changed = False
+        for position, text in enumerate(result):
+            if len(text) <= max_chars:
+                continue
+            cuts = [match.end() for match in re.finditer(r'[，；。：、,;]', text) if 0 < match.end() < len(text)]
+            cuts = [cut for cut in cuts if cut <= max_chars and len(text) - cut <= max_chars]
+            if cuts:
+                cut = min(cuts, key=lambda value: abs(value - len(text) / 2))
+                head, tail = text[:cut].rstrip('，、,'), text[cut:].strip()
+                result[position:position + 1] = [head, tail]
+                changed = True
+                break
+    return result
+
+
+def bind_planned_asset(data: Any, expected: dict[str, Any], assets, template=None) -> Any:
+    """The outline owns which original figure a page shows; keep it deterministic.
+
+    The model writes the explanation; the program fixes visual.kind/asset_id
+    and its provenance so a figure page cannot drift to another image.
+    """
+    asset_id = expected.get("asset_id")
+    record = _asset_registry(assets).get(asset_id) if asset_id else None
+    if record is None or not isinstance(data, dict):
+        return data
+    limits = page_text_limits(expected.get("layout", "content"), "image", template)
+    data = {**data, "bullets": _split_long_bullets(data.get("bullets"), limits["bullet_chars"], limits["max_bullets"])}
+    allowed = [ref for ref in record.get("source_refs", []) if ref in expected.get("source_refs", [])]
+    refs = data.get("source_refs") if isinstance(data.get("source_refs"), list) else []
+    visual = data.get("visual") if isinstance(data.get("visual"), dict) else {}
+    visual_refs = visual.get("source_refs") if isinstance(visual.get("source_refs"), list) else []
+    caption = visual.get("caption") if isinstance(visual.get("caption"), str) and visual.get("caption").strip() else ""
+    bound = {**visual, "kind": "image", "asset_id": asset_id,
+             "source_refs": list(dict.fromkeys([ref for ref in visual_refs if isinstance(ref, str)] + allowed)),
+             "caption": caption or str(record.get("caption") or "")[:80]}
+    for key in ("nodes", "edges", "columns"):
+        bound.pop(key, None)
+    return {**data, "source_refs": list(dict.fromkeys([ref for ref in refs if isinstance(ref, str)] + allowed)),
+            "visual": bound}
+
+
+def figure_image(slide: dict[str, Any], assets) -> dict[str, Any] | None:
+    """The read figure record shown by a page, or None."""
+    visual = slide.get("visual") or {}
+    asset_id = slide.get("asset_id") or (visual.get("asset_id") if visual.get("kind") == "image" else None)
+    record = _asset_registry(assets).get(asset_id) if asset_id else None
+    if record and isinstance(record.get("figure"), dict) and record["figure"].get("chunk_id"):
+        return record
+    return None
+
+
 def _content_repair_context(outline, slide, sources, *, audience, language, template,
                             requirements, visuals, assets):
     """Keep current-page evidence and constraints, not the complete deck plan."""
@@ -448,7 +508,8 @@ def _content_repair_context(outline, slide, sources, *, audience, language, temp
         '本页生效文字容量：' + json.dumps(limits, ensure_ascii=False) + '\n'
         '模板边界：' + json.dumps(template or {}, ensure_ascii=False) + '\n'
         '字符数按完整字符串计算，英文每个字母、数字、空格与标点各计 1 字符。'
-        '同时满足单条、总量与模板限制；实际有图示时 bullets 最多两条、每条最多 40 字符，subtitle 最多 26 字符。\n'
+        '同时满足单条、总量与模板限制；实际有图示时 subtitle 最多 26 字符，架构/流程/时序/对比图页 bullets 最多两条、每条最多 40 字符，'
+        'image 页 bullets 最多四条、每条最多 46 字符。\n'
         + ('comparison 每栏 1–3 条，栏标题最多 16 字符，items 每条硬上限 28 字符；'
            '修复时尽量控制在 24 字符内预留余量，保留事实、数字、条件和单位，不用截断来凑字数。\n'
            if slide.get('visual_kind') == 'comparison' else '')
@@ -503,6 +564,7 @@ class Planner:
             raise
 
     def _checked_content(self, data, source_ids, expected, template):
+        data = bind_planned_asset(data, expected, self.assets, template)
         result = validate_slide_content(data, source_ids, expected, self.assets, template)
         if self.visuals == "off":
             if result.get("visual", {}).get("kind") not in (None, "none"):
@@ -511,6 +573,10 @@ class Planner:
         elif expected.get("visual_kind") not in (None, "none"):
             if result.get("visual", {}).get("kind") != expected["visual_kind"]:
                 raise ValueError("本页大纲已指定 visual_kind，必须生成对应 visual，不能退回普通 bullets 或装饰图")
+        if (self.visuals == "auto" and figure_image(expected, self.assets)
+                and len(result["bullets"]) < 2):
+            raise StructuredOutputError("原资料结构图页需要 2–4 条中文读图要点（bullets），帮助观众看懂这张图",
+                                        ("bullets",), repair_base=data)
         if self.content_validator is not None:
             self.content_validator(result)
         return result
@@ -622,9 +688,11 @@ class Planner:
                               visuals=self.visuals, assets=self.assets)
         repair_context = _content_repair_context(outline, slide, compact, audience=audience, language=language,
             template=template or {}, requirements=requirements, visuals=self.visuals, assets=self.assets)
+        figure = figure_image(slide, self.assets) if self.visuals == "auto" else None
+        options = {"images": [figure["path"]]} if figure else {}
         return self.client.generate_json(generation_system_prompt(), prompt, lambda data:
             self._validate_content(data, {source["id"] for source in selected}, slide, template,
-                                   repair_context=repair_context))
+                                   repair_context=repair_context), **options)
 
     def generate_notes(self, outline: dict[str, Any], slide: dict[str, Any], sources: list[dict[str, Any]], *,
                        audience: str = "", language: str = "zh-CN", requirements: str = "",
@@ -638,14 +706,19 @@ class Planner:
         selected = [source for source in sources if source["id"] in content["source_refs"]]
         compact = self.summarize_sources(selected)
         self.progress(f"正在根据第 {slide['index']}/{len(outline['slides'])} 页实际内容独立生成讲稿")
+        figure = figure_image(content, self.assets)
         prompt = adaptive_notes_prompt(outline, content, compact, audience=audience, language=language,
             requirements=requirements, previous_slide=previous_slide, next_slide=next_slide,
-            previous_notes=previous_notes, notes_words=notes_words)
+            previous_notes=previous_notes, notes_words=notes_words,
+            figure=figure["figure"] if figure else None)
         minimum = (max(1, min(120, notes_words // 2)) if content["slide_type"] == "content" else 20) if notes_words is not None else 1
+        if figure and notes_words is None:
+            minimum = 300  # walking an audience through a figure needs a real explanation
         def validate(data: dict[str, Any]) -> dict[str, Any]:
             return {"notes": validate_notes(data.get("notes"), minimum),
                     "source_refs": _refs(data.get("source_refs"), {source["id"] for source in selected})}
-        return self.client.generate_json(generation_system_prompt(notes=True), prompt, validate)["notes"]
+        options = {"images": [figure["path"]]} if figure else {}
+        return self.client.generate_json(generation_system_prompt(notes=True), prompt, validate, **options)["notes"]
 
     def generate_slides(self, outline: dict[str, Any], sources: list[dict[str, Any]], **kwargs: Any) -> list[dict[str, Any]]:
         notes_words = kwargs.get("notes_words", 180)

@@ -61,8 +61,10 @@ def _normalize(slides, assets=None):
         visual = validate_visual(item.get("visual"), assets)
         if visual and role != "content":
             raise ValueError(f"第 {index} 页图示应使用 content 版式")
-        if visual and (len(bullets) > 2 or any(len(b) > 40 for b in bullets)):
-            raise ValueError(f"第 {index} 页图示页正文最多两条，每条最多 40 字，详细解释保留在 Notes")
+        image_page = bool(visual) and visual["kind"] == "image"
+        most, longest = (4, 46) if image_page else (2, 40)
+        if visual and (len(bullets) > most or any(len(b) > longest for b in bullets)):
+            raise ValueError(f"第 {index} 页图示页正文最多 {most} 条，每条最多 {longest} 字，详细解释保留在 Notes")
         if role == "section":
             section_number += 1
         result.append(dict(item, title=title, notes=notes, bullets=bullets, layout=role,
@@ -71,6 +73,46 @@ def _normalize(slides, assets=None):
     if not result:
         raise ValueError("至少需要一页内容")
     return result
+
+
+def _image_size(visual, assets):
+    from PIL import Image
+    from .visuals import asset_path
+    with Image.open(asset_path(visual, assets or {})) as image:
+        return image.size
+
+
+def split_image_region(region, size, bullets, *, side_width, stack_height, gap):
+    """Place a source picture and its explanation inside one body region.
+
+    Returns (picture_box, text_box, arrangement). The explanation goes beside
+    the picture unless putting it underneath shows the picture larger, which is
+    the case for very wide figures. Units are those of ``region``.
+    """
+    x, y, w, h = region
+    if not bullets:
+        return region, None, None
+    iw, ih = size
+    beside = (x, y, w - side_width - gap, h)
+    below = (x, y, w, h - stack_height - gap)
+
+    def scale(box):
+        return min(box[2] / iw, box[3] / ih) if box[2] > 0 and box[3] > 0 else 0
+    if scale(beside) >= scale(below):
+        return beside, (x + w - side_width, y, side_width, h), "side"
+    return below, (x, y + h - stack_height, w, stack_height), "stack"
+
+
+def _image_layout(item, region, assets, *, side_width, line_height, gap, padding=.12):
+    """Split layout for a picture page with explanation bullets, else None."""
+    visual = item.get("visual")
+    if not visual or visual["kind"] != "image" or not item["bullets"]:
+        return None
+    stack_height = min(region[3] * .42, padding + line_height * len(item["bullets"]))
+    picture, text, arrangement = split_image_region(region, _image_size(visual, assets), item["bullets"],
+                                                    side_width=side_width, stack_height=stack_height, gap=gap)
+    # The slide title already names the page; keep the figure's own caption only.
+    return dict(visual, title=""), picture, text, arrangement
 
 
 def _notes(item):
@@ -201,7 +243,19 @@ def _clone_slide(deck, source):
     return target
 
 
-def _fill_xhs(slide, item, index):
+def _place_explanation(shape, box, bullets, arrangement, label):
+    """Move a template body box beside/below a picture, keeping its native style."""
+    x, y, w, h = box
+    shape.left, shape.top, shape.width, shape.height = Inches(x), Inches(y), Inches(w), Inches(h)
+    frame = shape.text_frame
+    frame.margin_top = frame.margin_bottom = 0
+    size = 13 if arrangement == "side" else 12
+    paragraph = frame.paragraphs[0]
+    paragraph.line_spacing, paragraph.space_after = Pt(size + 5), Pt(9 if arrangement == "side" else 3)
+    _set_text(shape, bullets, label=label, size=size)
+
+
+def _fill_xhs(slide, item, index, split=None):
     shapes = content_shapes(slide)
     role = item["layout"]
     if role == "two_column":
@@ -231,7 +285,9 @@ def _fill_xhs(slide, item, index):
         _mark_title(shapes[0])
         _set_text(shapes[1], item["subtitle"], label=f"第 {index} 页副标题")
         body = item["bullets"] if role == "content" else " · ".join(item["bullets"])
-        if item.get("visual"):
+        if split:
+            _place_explanation(shapes[2], split[2], body, split[3], f"第 {index} 页图片讲解要点")
+        elif item.get("visual"):
             shapes[2].top, shapes[2].height = Inches(4.5), Inches(.55)
             shapes[2].text_frame.margin_top = shapes[2].text_frame.margin_bottom = 0
             paragraph = shapes[2].text_frame.paragraphs[0]
@@ -271,19 +327,34 @@ def _build_template(slides, template, assets=None):
     source_ids = list(deck.slides._sldIdLst)
     for index, item in enumerate(slides, 1):
         page = _clone_slide(deck, prototypes[item["layout"]])
-        (_fill_xhs if xhs else _fill_placeholders)(page, item, index)
+        split = None
+        if xhs and item.get("visual"):
+            top = 1.72 if item["subtitle"] else 1.28
+            split = _image_layout(item, (.55, top, 8.9, 5.12 - top), assets, side_width=3.1, line_height=.3, gap=.22)
+        if xhs:
+            _fill_xhs(page, item, index, split)
+        else:
+            _fill_placeholders(page, item, index)
         if item.get("visual"):
-            if xhs:
+            visual = item["visual"]
+            if split:
+                visual, box = split[0], split[1]
+            elif xhs:
                 box = (.55, 1.72, 8.9, 2.65) if item["subtitle"] else (.55, 1.28, 8.9, 3.09)
             else:
                 body = next(s for s in page.placeholders if s.placeholder_format.type in {PP_PLACEHOLDER.BODY, PP_PLACEHOLDER.OBJECT, PP_PLACEHOLDER.SUBTITLE})
                 x, y, w, h = (getattr(body, prop) / 914400 for prop in ("left", "top", "width", "height"))
-                box = (x, y, w, h - .7)
-                body.top, body.height = Inches(y + h - .6), Inches(.6)
-                body.text_frame.paragraphs[0].line_spacing = Pt(16)
-                body.text_frame.paragraphs[0].space_after = Pt(3)
-                _set_text(body, item["bullets"], label=f"第 {index} 页正文", size=12)
-            draw_visual(page, item["visual"], box, assets)
+                split = _image_layout(item, (x, y, w, h), assets, side_width=max(2.6, w * .34), line_height=.3, gap=.22)
+                if split:
+                    visual, box = split[0], split[1]
+                    _place_explanation(body, split[2], item["bullets"], split[3], f"第 {index} 页图片讲解要点")
+                else:
+                    box = (x, y, w, h - .7)
+                    body.top, body.height = Inches(y + h - .6), Inches(.6)
+                    body.text_frame.paragraphs[0].line_spacing = Pt(16)
+                    body.text_frame.paragraphs[0].space_after = Pt(3)
+                    _set_text(body, item["bullets"], label=f"第 {index} 页正文", size=12)
+            draw_visual(page, visual, box, assets)
         page.notes_slide.notes_text_frame.text = _notes(item)
     for slide_id in source_ids:
         deck.part.drop_rel(slide_id.rId)
@@ -311,7 +382,19 @@ class TextBlock:
         return _wrap(self.text, self.width, self.size, TextMeasure("Microsoft YaHei", "Microsoft YaHei", self.bold))
 
 
-def _blocks(item, index, theme):
+BUILTIN_VISUAL_BOX = (80, 245, 1120, 330)
+BUILTIN_IMAGE_REGION = (80, 245, 1120, 418)
+
+
+def builtin_visual_layout(item, assets=None):
+    """(visual, box_px, text_box_px, arrangement) for built-in presets."""
+    split = _image_layout(item, BUILTIN_IMAGE_REGION, assets, side_width=400, line_height=34, gap=26, padding=10)
+    if split:
+        return split
+    return item.get("visual"), BUILTIN_VISUAL_BOX, None, None
+
+
+def _blocks(item, index, theme, assets=None):
     foreground, accent, muted = ("F7F9FC", "70D8DF", "C1CBD8") if theme == "dark" else ("202936", "146B82", "4E5968")
     cover = item["layout"] in {"cover", "section", "closing"}
     blocks = [TextBlock(item["title"], 80, 205 if cover else 60, 1120, 160 if cover else 105,
@@ -319,8 +402,22 @@ def _blocks(item, index, theme):
     if item["subtitle"]:
         blocks.append(TextBlock(item["subtitle"], 80, 395 if cover else 170, 1120, 66, 28, accent))
     if item.get("visual"):
-        for j, bullet in enumerate(item["bullets"]):
-            blocks.append(TextBlock(bullet, 80, 593 + j * 35, 1120, 34, 23, muted))
+        _visual, _box, panel, arrangement = builtin_visual_layout(item, assets)
+        if arrangement == "side":
+            top = panel[1]
+            for bullet in item["bullets"]:
+                block = TextBlock(bullet, panel[0], top, panel[2], 0, 22, muted)
+                block.height = len(block.lines()) * 22 * 1.25 + 1
+                if top + block.height > panel[1] + panel[3]:
+                    raise ValueError(f"第 {index} 页图片讲解要点放不下，请精简要点，详细解释保留在 Notes：{bullet[:25]}")
+                blocks.append(block)
+                top += block.height + 14
+        elif arrangement == "stack":
+            for j, bullet in enumerate(item["bullets"]):
+                blocks.append(TextBlock(bullet, panel[0], panel[1] + 6 + j * 34, panel[2], 33, 22, muted))
+        else:
+            for j, bullet in enumerate(item["bullets"]):
+                blocks.append(TextBlock(bullet, 80, 593 + j * 35, 1120, 34, 23, muted))
     elif item["layout"] == "two_column":
         for offset, column in enumerate(item["columns"]):
             x = 80 + offset * 600
@@ -354,7 +451,7 @@ def build_svg_project(slides, build, template=None, assets=None):
     notes_dir.mkdir(parents=True, exist_ok=True)
     language = "zh-CN" if re.search(r"[\u3400-\u9fff]", slides[0]["title"] + slides[0]["notes"]) else "en-US"
     for index, item in enumerate(slides, 1):
-        blocks = _blocks(item, index, theme)
+        blocks = _blocks(item, index, theme, assets)
         role = "ending" if item["layout"] == "closing" else ("content" if item["layout"] == "two_column" else item["layout"])
         background = "17212F" if theme == "dark" else "FFFFFF"
         parts = [f'<svg xmlns="http://www.w3.org/2000/svg" lang="{language}" viewBox="0 0 1280 720" data-pptx-page-role="{role}" font-family="Microsoft YaHei">',
@@ -368,7 +465,8 @@ def build_svg_project(slides, build, template=None, assets=None):
             parts.append(f'<text x="{block.x}" y="{block.y + block.size}" font-size="{block.size}" font-weight="{"bold" if block.bold else "normal"}" fill="#{block.color}">{spans}</text></g>')
         if item.get("visual"):
             from .visuals import visual_svg
-            parts.append(visual_svg(item["visual"], (80 / 96, 245 / 96, 1120 / 96, 330 / 96), assets or {}, build))
+            visual, box, _panel, _arrangement = builtin_visual_layout(item, assets)
+            parts.append(visual_svg(visual, tuple(value / 96 for value in box), assets or {}, build))
         parts.append("</svg>")
         stem = f"{index:03d}_slide"
         (svg_dir / f"{stem}.svg").write_text("\n".join(parts), encoding="utf-8")
@@ -383,7 +481,7 @@ def _build_builtin(slides, theme, assets=None):
         page = deck.slides.add_slide(deck.slide_layouts[6])
         page.background.fill.solid()
         page.background.fill.fore_color.rgb = RGBColor.from_string("17212F" if theme == "dark" else "FFFFFF")
-        for block_index, block in enumerate(_blocks(item, index, theme)):
+        for block_index, block in enumerate(_blocks(item, index, theme, assets)):
             shape = page.shapes.add_textbox(Inches(block.x / 96), Inches(block.y / 96), Inches(block.width / 96), Inches(block.height / 96))
             if block_index == 0:
                 _mark_title(shape)
@@ -399,7 +497,8 @@ def _build_builtin(slides, theme, assets=None):
                 paragraph.font.color.rgb = RGBColor.from_string(block.color)
                 paragraph.line_spacing = 1.25
         if item.get("visual"):
-            draw_visual(page, item["visual"], (80 / 96, 245 / 96, 1120 / 96, 330 / 96), assets)
+            visual, box, _panel, _arrangement = builtin_visual_layout(item, assets)
+            draw_visual(page, visual, tuple(value / 96 for value in box), assets)
         page.notes_slide.notes_text_frame.text = _notes(item)
     return deck
 

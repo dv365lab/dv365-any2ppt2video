@@ -358,7 +358,8 @@ def _read_image(path, document, max_chars, ocr, language, tessdata, asset_dir, a
 
 
 def _read_pdf(path: Path, document: SourceDocument, max_chars: int, asset_dir: Path | None,
-              ocr: bool, ocr_language: str, tessdata: str | None, allow_image_only: bool) -> None:
+              ocr: bool, ocr_language: str, tessdata: str | None, allow_image_only: bool,
+              collapse_builds: bool = False) -> None:
     import pymupdf as fitz
     try:
         pdf = fitz.open(path)
@@ -368,7 +369,22 @@ def _read_pdf(path: Path, document: SourceDocument, max_chars: int, asset_dir: P
         if pdf.needs_pass:
             raise SourceExtractionError(f'{path.name}: PDF 已加密，请先解密再导入。')
         document.metadata['page_count'] = len(pdf)
+        skipped = set()
+        if collapse_builds:
+            # Recorded/animated slides export one page per build step. Earlier
+            # steps are visually contained in the final page; reading them again
+            # would only repeat the same facts (and OCR them repeatedly).
+            from .figures import build_groups
+            groups = build_groups(pdf)
+            document.metadata['pdf_build_groups'] = groups
+            for group in groups:
+                if len(group) > 1:
+                    skipped.update(group[:-1])
+                    document.warnings.append(f'第 {group[0]}–{group[-2]} 页是第 {group[-1]} 页逐步展开的动画画面，'
+                                             f'已合并为第 {group[-1]} 页的完整画面读取。')
         for index, page in enumerate(pdf, 1):
+            if index in skipped:
+                continue
             text = page.get_text('text', sort=True).strip()
             locator = f'第 {index} 页'
             images = page.get_image_info()
@@ -382,6 +398,7 @@ def _read_pdf(path: Path, document: SourceDocument, max_chars: int, asset_dir: P
                     if not recognized.strip():
                         raise SourceExtractionError(f'{path.name} {locator} 的 OCR 未识别到文本，请检查扫描质量或语言设置。')
                     text = recognized
+                    document.metadata.setdefault('ocr_pages', []).append(index)
                     document.warnings.append(f'{locator} 使用 OCR；关键数字、术语及表格需校对。')
                     document.metadata.update({'ocr_engine': 'PyMuPDF/Tesseract', 'ocr_language': ocr_language,
                                               'ocr_tessdata': _resolve_tessdata(tessdata, ocr_language)})
@@ -408,8 +425,11 @@ def extract_source(path: str | Path, *, source_id: str | None = None,
                    max_chunk_chars: int = 6000, asset_dir: str | Path | None = None,
                    ocr: bool = False, ocr_language: str = 'chi_sim+eng',
                    tessdata: str | Path | None = None,
-                   allow_image_only: bool = False) -> SourceDocument:
-    """Extract one source. Raster/scanned inputs require OCR or explicit vision handoff."""
+                   allow_image_only: bool = False, collapse_builds: bool = False) -> SourceDocument:
+    """Extract one source. Raster/scanned inputs require OCR or explicit vision handoff.
+
+    ``collapse_builds`` reads only the final page of PDF progressive-build chains.
+    """
     if max_chunk_chars < 1:
         raise ValueError('max_chunk_chars 必须大于 0')
     source = Path(path).expanduser().resolve()
@@ -444,7 +464,7 @@ def extract_source(path: str | Path, *, source_id: str | None = None,
                     str(tessdata) if tessdata else None, asset_dir, allow_image_only)
     else:
         _read_pdf(source, document, max_chunk_chars, Path(asset_dir).resolve() if asset_dir else None,
-                  ocr, ocr_language, str(tessdata) if tessdata else None, allow_image_only)
+                  ocr, ocr_language, str(tessdata) if tessdata else None, allow_image_only, collapse_builds)
     if not document.sections:
         raise SourceExtractionError(f'{source.name}: 没有可提取的文本内容，请检查文件；图片资料请先 OCR。')
     document.metadata['chunk_count'] = len(document.sections)

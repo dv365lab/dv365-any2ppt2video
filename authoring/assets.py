@@ -51,12 +51,14 @@ def _markdown_images(text, full_text=None):
             yield references[key], match.group(1)
 
 
-def collect_assets(documents, output_dir, *, max_assets=200):
+def collect_assets(documents, output_dir, *, max_assets=200, pdf_figures=False):
     """Return JSON-safe records and attach their ids to matching SourceChunks.
 
     Each record: id/path/sha256/width/height/caption/source_refs/origins. Files are
     normalized losslessly to PNG, preserving full figures and avoiding crop.
     Unusable assets are explicitly recorded in the document's warnings.
+    With ``pdf_figures`` PDF pages contribute cropped structural figures (see
+    ``figures``) instead of whole-page screenshots; records carry ``figure``.
     """
     output_dir = Path(output_dir).expanduser().resolve()
     registry = {}
@@ -66,7 +68,7 @@ def collect_assets(documents, output_dir, *, max_assets=200):
         if message not in document.warnings:
             document.warnings.append(message)
 
-    def register(document, blob, refs, caption, locator, origin):
+    def register(document, blob, refs, caption, locator, origin, extra=None):
         if not refs:
             warn(document, f'{locator} 的图片没有可关联正文，未自动选用；请补充图注或 OCR。')
             return
@@ -100,7 +102,7 @@ def collect_assets(documents, output_dir, *, max_assets=200):
                 path.write_bytes(pixels)
             registry[asset_id] = {'id': asset_id, 'path': str(path), 'sha256': digest,
                 'width': width, 'height': height, 'mime_type': 'image/png', 'caption': str(caption).strip()[:240],
-                'source_refs': [], 'origins': [], 'crop': 'contain'}
+                'source_refs': [], 'origins': [], 'crop': 'contain', **(extra or {})}
         record = registry[asset_id]
         for ref in refs:
             if ref not in record['source_refs']:
@@ -203,11 +205,26 @@ def collect_assets(documents, output_dir, *, max_assets=200):
 
     def pdf_images(document, path):
         import pymupdf as fitz
+        groups = document.metadata.get('pdf_build_groups') if pdf_figures else None
+        finals = {group[-1]: group for group in groups or []}
         with fitz.open(path) as pdf:
             for number, page in enumerate(pdf, 1):
                 locator = f'第 {number} 页'
+                if finals and number not in finals:
+                    continue  # an earlier build step; its final frame is processed instead
+                figure_boxes = []
+                if pdf_figures:
+                    figure_boxes = pdf_figures_of(document, pdf, page, number, finals.get(number, [number]), locator)
+                area = page.rect.get_area()
                 for image in page.get_images(full=True):
                     xref, mask, width, height = image[:4]
+                    if pdf_figures:
+                        rects = page.get_image_rects(xref)
+                        # Whole-page screenshots are the slide itself, and images inside a
+                        # detected figure are already part of that complete crop.
+                        if rects and all(rect.get_area() >= .8 * area or any(
+                                (rect & box).get_area() >= .7 * rect.get_area() for box in figure_boxes) for rect in rects):
+                            continue
                     if width * height > MAX_IMAGE_PIXELS:
                         warn(document, f'{locator} 图片分辨率过大，未自动选用。')
                         continue
@@ -218,6 +235,36 @@ def collect_assets(documents, output_dir, *, max_assets=200):
                         blob = pdf.extract_image(xref)['image']
                     register(document, blob, _source_refs(document, locator), page.get_text().strip()[:240],
                              locator, f'PDF xref {xref}')
+
+    def pdf_figures_of(document, pdf, page, number, build_pages, locator):
+        import pymupdf as fitz
+        from .figures import page_figures, png_bytes
+        refs = _source_refs(document, locator)
+        if not refs:
+            return []
+        try:
+            image, zoom, found = page_figures(page)
+        except (OSError, ValueError, RuntimeError) as error:
+            warn(document, f'{locator} 结构图检测失败（{type(error).__name__}），保留原页面文字。')
+            return []
+        if not found:
+            return []
+        pages_dir = output_dir / 'pages'
+        pages_dir.mkdir(parents=True, exist_ok=True)
+        page_path = pages_dir / f'{document.id}_p{number:04d}.png'
+        page_blob = png_bytes(image)
+        if not page_path.exists() or page_path.read_bytes() != page_blob:
+            page_path.write_bytes(page_blob)
+        boxes = []
+        for index, (region, crop) in enumerate(found, 1):
+            x0, y0, x1, y1 = region.box
+            boxes.append(fitz.Rect(x0 / zoom, y0 / zoom, x1 / zoom, y1 / zoom))
+            extra = {'figure': {'document_id': document.id, 'page': number, 'index': index,
+                                'build_pages': list(build_pages), 'box': list(region.box),
+                                'page_size': [image.width, image.height], 'page_image': str(page_path)}}
+            register(document, png_bytes(crop), refs, page.get_text().strip()[:240], locator,
+                     f'PDF 第 {number} 页结构图 {index}', extra)
+        return boxes
 
     for document in documents:
         path = Path(document.path).resolve()

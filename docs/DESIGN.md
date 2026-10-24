@@ -5,8 +5,9 @@
 | 模块 | 责任 |
 |---|---|
 | materials2video.py | 多资料输入、模型/模板参数、分阶段执行与既有视频参数接入 |
-| authoring/sources.py | 文本、PDF、Word、PPTX 提取；来源定位；扫描 PDF 本地 OCR |
+| authoring/sources.py | 文本、PDF、Word、PPTX 提取；来源定位；扫描 PDF 本地 OCR；PDF 逐步展开页合并 |
 | authoring/assets.py、visuals.py | 来源图片白名单、哈希与溯源；可编辑架构/流程/交互/对比图 |
+| authoring/figures.py、figure_reading.py | PDF 完整结构图的确定性定位与裁剪（去正文、去激光笔点）；视觉模型读图、结构图来源片段与独立讲解页分配 |
 | authoring/output_paths.py | 标题命名、输出文件组预留、重名编号与任务归属检查 |
 | authoring/settings.py、model_options.py | 本项目独立模型配置、安全密钥存储、真实连接测试与两个 CLI 的共用参数 |
 | authoring/llm.py、prompts.py、planning.py | 模型实际调用、大纲、逐页图文内容和 Notes 结构验证 |

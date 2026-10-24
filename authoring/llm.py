@@ -147,6 +147,26 @@ def _bool(value: Any) -> bool:
     return value if isinstance(value, bool) else str(value).lower().strip() in {"true", "1", "yes", "on"}
 
 
+MAX_IMAGE_INPUT_BYTES = 8 * 1024 * 1024
+_IMAGE_SIGNATURES = ((b"\x89PNG\r\n\x1a\n", "image/png"), (b"\xff\xd8\xff", "image/jpeg"),
+                     (b"GIF8", "image/gif"), (b"RIFF", "image/webp"))
+
+
+def image_payloads(images) -> list[tuple[str, str]]:
+    """Local image files or bytes -> (mime, base64) pairs for multimodal requests."""
+    import base64
+    result = []
+    for item in images or ():
+        blob = Path(item).read_bytes() if isinstance(item, (str, Path)) else bytes(item)
+        if len(blob) > MAX_IMAGE_INPUT_BYTES:
+            raise LLMError("单张图片超过 8 MB，无法发送给视觉模型；请缩小图片")
+        mime = next((kind for signature, kind in _IMAGE_SIGNATURES if blob.startswith(signature)), None)
+        if mime is None:
+            raise LLMError("视觉模型输入只支持 PNG、JPEG、GIF 或 WebP 图片")
+        result.append((mime, base64.b64encode(blob).decode("ascii")))
+    return result
+
+
 def _clean_url(url: str) -> str:
     parts = parse.urlsplit(url)
     return parse.urlunsplit((parts.scheme, parts.netloc.rsplit("@", 1)[-1], parts.path, "", ""))
@@ -357,11 +377,19 @@ class LLMClient:
             if worker is not None:
                 worker.join()
 
-    def _request(self, system: str, prompt: str) -> tuple[str, dict[str, str], dict[str, Any]]:
+    def _request(self, system: str, prompt: str, images=None) -> tuple[str, dict[str, str], dict[str, Any]]:
         c = self.config
         base = c.base_url.rstrip("/")
         headers = {"Content-Type": "application/json", "Accept": "application/json"}
-        messages = [{"role": "system", "content": system}, {"role": "user", "content": prompt}]
+        pictures = image_payloads(images)
+        user_content: Any = prompt
+        if pictures and c.provider not in {"anthropic", "google", "ollama"} and not c.use_responses_api:
+            user_content = [{"type": "text", "text": prompt}] + [
+                {"type": "image_url", "image_url": {"url": f"data:{mime};base64,{data}"}} for mime, data in pictures]
+        elif pictures and c.provider == "anthropic":
+            user_content = [{"type": "image", "source": {"type": "base64", "media_type": mime, "data": data}}
+                            for mime, data in pictures] + [{"type": "text", "text": prompt}]
+        messages = [{"role": "system", "content": system}, {"role": "user", "content": user_content}]
         if c.provider == "anthropic":
             url = base + ("/messages" if base.endswith("/v1") else "/v1/messages")
             headers.update({"x-api-key": c.api_key, "anthropic-version": "2023-06-01"})
@@ -373,12 +401,15 @@ class LLMClient:
             base += "" if re.search(r"/v1(?:beta)?$", base) else "/v1beta"
             url = base + "/models/" + parse.quote(c.model.removeprefix("models/"), safe="") + ":generateContent"
             headers["x-goog-api-key"] = c.api_key
+            parts = [{"inline_data": {"mime_type": mime, "data": data}} for mime, data in pictures]
             body = {"systemInstruction": {"parts": [{"text": system}]},
-                    "contents": [{"role": "user", "parts": [{"text": prompt}]}],
+                    "contents": [{"role": "user", "parts": parts + [{"text": prompt}]}],
                     "generationConfig": {"temperature": c.temperature, "maxOutputTokens": c.max_tokens,
                                          "responseMimeType": "application/json"}}
         elif c.provider == "ollama":
             url = base + ("/chat" if base.endswith("/api") else "/api/chat")
+            if pictures:
+                messages[1]["images"] = [data for _mime, data in pictures]
             body = {"model": c.model, "messages": messages, "stream": False, "format": "json",
                     "options": {"temperature": c.temperature, "num_predict": c.max_tokens}}
         else:
@@ -392,7 +423,10 @@ class LLMClient:
                     headers["Authorization"] = "Bearer " + c.api_key
             body = {"model": c.model}
             if c.use_responses_api:
-                body.update({"instructions": system, "input": prompt, "max_output_tokens": c.max_tokens})
+                content = ([{"type": "input_text", "text": prompt}] +
+                           [{"type": "input_image", "image_url": f"data:{mime};base64,{data}"} for mime, data in pictures])
+                body.update({"instructions": system, "max_output_tokens": c.max_tokens,
+                             "input": [{"role": "user", "content": content}] if pictures else prompt})
                 if c.json_mode:
                     body["text"] = {"format": {"type": "json_object"}}
             else:
@@ -409,8 +443,8 @@ class LLMClient:
                 body["temperature"] = c.temperature
         return url, headers, body
 
-    def complete(self, system: str, prompt: str) -> str:
-        url, headers, body = self._request(system, prompt)
+    def complete(self, system: str, prompt: str, *, images=None) -> str:
+        url, headers, body = self._request(system, prompt, images)
         req = request.Request(url, data=json.dumps(body, ensure_ascii=False).encode("utf-8"), headers=headers, method="POST")
         for attempt in range(self.config.retries + 1):
             try:
@@ -456,6 +490,8 @@ class LLMClient:
                     continue
                 hint = {401: "请检查 API Key", 403: "请检查模型访问权限", 404: "请检查接口地址和模型名称",
                         400: "请检查模型名称、接口模式、token 上限和推理参数", 429: "请求限流或额度不足"}.get(code, "服务暂时不可用")
+                if images and code in {400, 413, 415, 422}:
+                    hint = "当前模型或接口可能不支持图片输入，或图片过大；请改用支持视觉的模型"
                 raise LLMError(f"大模型接口返回 HTTP {code}：{hint}") from None
             except (error.URLError, TimeoutError, OSError):
                 if attempt < self.config.retries:
@@ -501,7 +537,7 @@ class LLMClient:
     def generate_json(self, system: str, prompt: str,
                       validator: Callable[[dict[str, Any]], Any] | None = None, *,
                       repair_prompt: Callable[..., str] | None = None,
-                      max_recovery_tokens: int | None = None) -> dict[str, Any]:
+                      max_recovery_tokens: int | None = None, images=None) -> dict[str, Any]:
         if max_recovery_tokens is not None and (
                 not isinstance(max_recovery_tokens, int) or isinstance(max_recovery_tokens, bool)
                 or max_recovery_tokens < self.config.max_tokens):
@@ -528,7 +564,8 @@ class LLMClient:
                 heartbeat_interval=self.heartbeat_interval)
             truncated, decoded = False, False
             try:
-                content = client.complete(system, prompt)
+                content = (client.complete(system, prompt, images=images) if images
+                           else client.complete(system, prompt))
             except LLMRateLimitError as failure:
                 # Field patches deliberately disable inner transport retries.
                 # Their owning profile still controls cooldown retries for 429.

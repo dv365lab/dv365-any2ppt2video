@@ -34,7 +34,8 @@ def build_parser():
     parser.add_argument("-o", "--output", help="指定 PPTX 名称；留空按大纲标题命名，重名自动编号")
     parser.add_argument("--output-dir", help="自动命名时的输出目录，默认项目 outputs")
     parser.add_argument("--result", help="成功后将真实产物路径写入指定 JSON（供桌面界面读取）")
-    parser.add_argument("--visuals", choices=("auto", "off"), default="auto", help="auto 按资料生成图文/示意图；off 保留文字页")
+    parser.add_argument("--visuals", choices=("auto", "off"), default="auto",
+                        help="auto 按资料生成图文/示意图，并从 PDF 裁剪完整结构图、由视觉模型读图后配中文讲解；off 保留文字页")
     parser.add_argument("--template", default=str(DEFAULT_TEMPLATE), help=".pptx/.potx 模板，或 clean/dark 内置模板")
     parser.add_argument("--build", help="资料解析、大纲与逐页草稿工作目录")
     parser.add_argument("--stage", choices=("outline", "ppt", "video", "avatar"), default="video")

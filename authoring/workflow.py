@@ -28,6 +28,7 @@ from .sources import extract_sources
 from .templates import BUILTIN_TEMPLATES, inspect_template
 from .output_paths import reserve_output, safe_title
 from .assets import collect_assets
+from .figure_reading import assign_figure_pages, figure_records, read_figures
 from . import __version__
 from .settings import load_model_config, DEFAULT_CONFIG_PATH
 
@@ -387,8 +388,15 @@ def run_workflow(sources, output=None, *, template, landppt_root=None,
     # Read source material fully before generation. Scanned pages trigger local OCR.
     emit('读取资料：提取正文、表格、页码与原始 Notes')
     documents = extract_sources(source_paths, ocr=ocr, tessdata=tessdata,
-                                max_chunk_chars=min(6000, max_source_chars // 2))
-    asset_records = collect_assets(documents, work / 'assets') if visuals == 'auto' else []
+                                max_chunk_chars=min(6000, max_source_chars // 2),
+                                collapse_builds=visuals == 'auto')
+    asset_records = collect_assets(documents, work / 'assets', pdf_figures=True) if visuals == 'auto' else []
+    if figure_records(asset_records):
+        emit(f'检测到 {len(figure_records(asset_records))} 张 PDF 结构图，使用视觉模型逐张读图')
+        asset_records = read_figures(documents, asset_records, LLMClient(configs['slide_generation'], progress=emit),
+                                     cache_dir=work / 'figure_readings', output_dir=work / 'assets', progress=emit,
+                                     language='中文' if language.lower().startswith('zh') else language,
+                                     model_identity=public_configs['slide_generation'])
     asset_registry = {asset['id']: asset for asset in asset_records}
     def content_fits(item):
         validate_page_layout(item, template=template, assets=asset_registry)
@@ -516,6 +524,12 @@ def run_workflow(sources, output=None, *, template, landppt_root=None,
                                                analysis_depth=analysis_depth, checkpoint=checkpoint,
                                                checkpoint_ready=save_outline_progress)
             outline = validate_outline(outline, source_ids, slide_count, metadata)
+        if imported_outline is None and figure_records(asset_records):
+            # Every original structural figure gets its own explained page.
+            outline = validate_outline(assign_figure_pages(outline, asset_records, allow_insert=slide_count is None),
+                                       source_ids, slide_count, metadata)
+            shown = [page['asset_id'] for page in outline['slides'] if page.get('asset_id')]
+            emit(f'原资料结构图：{len(set(shown))} 张，已分配到 {len(shown)} 个讲解页展示')
         emit(f'大纲实际页数：{len(outline["slides"])} 页')
         coverage = ({'checked': False, 'reason': 'explicit_outline', 'steps': []} if imported_outline is not None else
                     validate_step_coverage(outline, source_chunks, detail=outline_detail, slide_count=slide_count))

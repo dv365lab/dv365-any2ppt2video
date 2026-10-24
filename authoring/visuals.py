@@ -20,7 +20,8 @@ from pptx.util import Inches, Pt
 KINDS = ("architecture", "flow", "sequence", "comparison", "image", "none")
 VISUAL_LIMITS = {"kinds": list(KINDS), "nodes": 6, "edges": 8, "node_label_chars": 16,
                  "node_detail_chars": 40, "edge_label_chars": 24,
-                 "visual_page_bullets": 2, "visual_bullet_chars": 40}
+                 "visual_page_bullets": 2, "visual_bullet_chars": 40,
+                 "image_page_bullets": 4, "image_bullet_chars": 46}
 
 
 def _text(value, label, maximum, *, empty=True):
@@ -447,6 +448,27 @@ def _draw_visual(slide, visual, box, assets=None, *, route_branches=False, snake
     if visual.get("title"):
         _textbox(slide, visual["title"], (x, y, w, .32), size=14, bold=True, color="266CBD")
         y, h = y + .4, h - .4
+    if visual["kind"] == "image":
+        from PIL import Image
+        path = asset_path(visual, assets)
+        with Image.open(path) as image:
+            iw, ih = image.size
+        caption_height = 0
+        if visual.get("caption"):
+            caption_height = max(.3, len(_lines(visual["caption"], w - .12, 11.5)) * 11.5 * 1.19 / 72 + .08)
+        room = h - (caption_height + .07 if caption_height else 0)
+        if room < .8:
+            raise ValueError("图示标题或说明占用过多空间，请精简说明或拆分页，完整内容保留在 Notes")
+        ratio = min(w / iw, room / ih)
+        pw, ph = iw * ratio, ih * ratio
+        # Keep picture and caption together as one centered group.
+        top = y + (h - ph - (caption_height + .07 if caption_height else 0)) / 2
+        picture = slide.shapes.add_picture(str(path), Inches(x + (w - pw) / 2), Inches(top), Inches(pw), Inches(ph))
+        picture.name = "Source Image " + visual["asset_id"]
+        if caption_height:
+            _textbox(slide, visual["caption"], (x, top + ph + .07, w, caption_height), size=11.5, color="5A6270",
+                     center=True)
+        return
     if visual.get("caption"):
         caption_height = max(.3, len(_lines(visual["caption"], w - .12, 11.5)) * 11.5 * 1.19 / 72 + .08)
         _textbox(slide, visual["caption"], (x, y + h - caption_height, w, caption_height), size=11.5, color="5A6270")
@@ -454,15 +476,6 @@ def _draw_visual(slide, visual, box, assets=None, *, route_branches=False, snake
     if h < .8:
         raise ValueError("图示标题或说明占用过多空间，请精简说明或拆分页，完整内容保留在 Notes")
     kind = visual["kind"]
-    if kind == "image":
-        from PIL import Image
-        path = asset_path(visual, assets)
-        with Image.open(path) as image:
-            iw, ih = image.size
-        ratio = min(w / iw, h / ih)
-        picture = slide.shapes.add_picture(str(path), Inches(x + (w - iw * ratio) / 2), Inches(y + (h - ih * ratio) / 2), Inches(iw * ratio), Inches(ih * ratio))
-        picture.name = "Source Image " + visual["asset_id"]
-        return
     if kind == "comparison":
         gap = .45
         cw = (w - gap) / 2
