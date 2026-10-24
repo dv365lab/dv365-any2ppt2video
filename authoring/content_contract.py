@@ -1,6 +1,24 @@
 """The same effective page text limits for model prompts and validation."""
 
 
+def comparison_reflow_rules():
+    return (
+        'comparison 的 visual.columns 恰好两栏，每栏 items 为 1–3 条、每条最多 28 字符，'
+        '栏标题最多 16 字符；凝练时建议每条控制在 22 字符内预留余量。'
+        '要点超过三项时，按相同维度对齐两栏并合并相关项，或把完整的比较事实移到同页 '
+        'visual.caption（图注，最多 80 字符）与 bullets（辅助要点，最多两条、每条最多 40 字符）；'
+        '两侧对象、否定、条件、数字和单位须保持明确，不能删除第四项或任何独立事实来满足条数。'
+        '长英文术语可在栏内用准确中文表达，并将完整英文与中文对应关系放入图注；'
+        '不能截断单词或发明缩写，保留全部已确认事实，不只保留泛泛的介绍性要点。'
+        '四个比较维度不等于四条 items：每栏仍最多三条，第四维度可作为带双方对象的辅助要点。'
+        '结构示例（不是新增事实）：'
+        '{"bullets":["对象A的第四项事实；对象B的第四项事实"],'
+        '"visual":{"caption":"必要的术语对应与条件",'
+        '"columns":[{"title":"对象A","items":["第一项","第二项","第三项"]},'
+        '{"title":"对象B","items":["第一项","第二项","第三项"]}]}}。'
+    )
+
+
 def page_text_limits(layout, visual_kind, template=None):
     limits = dict((template or {}).get('limits', {}))
     limits.update(limits.get('layout_limits', {}).get(layout, {}))

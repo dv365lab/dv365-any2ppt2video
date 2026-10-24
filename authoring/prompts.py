@@ -10,7 +10,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from .skill_guidance import stage_guidance
-from .content_contract import page_text_limits
+from .content_contract import page_text_limits, comparison_reflow_rules
 from .outline_detail import OUTLINE_DETAILS, source_steps
 
 SYSTEM_PROMPT = """你是专业的演示文稿策划、技术编辑和口播稿作者。严格遵循用户任务和 JSON 输出约束。
@@ -111,7 +111,7 @@ comparison：columns 恰好两项，每项 {"title":"≤16字","items":["相同�
 image：只加 asset_id 和真实图片 caption，asset_id 来自上方清单，不放任意代码或图片路径。
 展示原资料结构图的 image 页：bullets 用中文写 2–4 条读图要点（这张图在说明什么、怎么读、关键数字或关系、结论），不要照抄英文原句；caption 用一句中文说明图的主题。
 所有图形由程序渲染，禁止输出 HTML、SVG、Mermaid、JavaScript、Python 或可执行代码。
-"""
+""" + comparison_reflow_rules()
 
 
 def outline_prompt(sources: list[dict[str, Any]], *, topic: str, audience: str, language: str,
@@ -263,7 +263,7 @@ def slide_prompt(outline: dict[str, Any], slide: dict[str, Any], sources: list[d
                                          {'id': 'entity_b', 'label': '资料参与实体B'}],
                                   edges=[{'from': 'entity_a', 'to': 'entity_b', 'label': '资料支持的关系或动作'}])
         elif kind == 'comparison':
-            page_structure += "visual.columns 恰好两栏，每栏 items 为 1–3 条、每条最多 28 字符；顶层 bullets 最多两条。"
+            page_structure += comparison_reflow_rules()
             visual_example['columns'] = [{'title': '资料中的对象A', 'items': ['资料支持的比较事实']},
                                          {'title': '资料中的对象B', 'items': ['同一维度的比较事实']}]
         elif kind == 'image':

@@ -68,7 +68,8 @@ class StrayColumnTests(unittest.TestCase):
         long_columns[0]['items'][2] = '无法区分任务究竟是正常结束，还是在执行过程中被软件或硬件复位取消'
         first = {**copy.deepcopy(MIRRORED), 'columns': copy.deepcopy(long_columns)}
         first['visual']['columns'] = copy.deepcopy(long_columns)
-        result, prompts = self.generate([first, {'visual': {'columns': COLUMNS}}])
+        result, prompts = self.generate([first, {'visual': {'columns': COLUMNS,
+            'caption': MIRRORED['visual']['caption']}, 'bullets': []}])
         self.assertEqual(len(prompts), 2)
         self.assertIn('visual.columns', prompts[1])
         self.assertNotIn('只有 two_column', prompts[1])

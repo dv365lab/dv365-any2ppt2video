@@ -99,6 +99,50 @@ def normalize_outline(data, template):
     return result
 
 
+def _restore_figure_source_refs(outline, sources, progress):
+    """Restore provenance only when a same-page figure repeats the entire source."""
+    result = copy.deepcopy(outline)
+    by_id = {source['id']: source for source in sources}
+    covered = {ref for page in result['slides'] for ref in page['source_refs']}
+    restored = []
+    for page in result['slides']:
+        for ref in list(page['source_refs']):
+            figure = by_id.get(ref)
+            anchor = re.fullmatch(r'(.+:s[0-9]+)f[0-9]+', ref)
+            if figure is None or anchor is None or anchor[1] not in by_id:
+                continue
+            parent = by_id[anchor[1]]
+            locator = parent.get('locator', '')
+            figure_locator = figure.get('locator', '')
+            if (not isinstance(locator, str) or not isinstance(figure_locator, str) or
+                    not re.fullmatch(r'第 [0-9]+ 页', locator) or
+                    not re.fullmatch(re.escape(locator) + r' · 结构图 [0-9]+', figure_locator)):
+                continue
+            figure_assets = figure.get('asset_ids', [])
+            if not isinstance(figure_assets, list) or not figure_assets:
+                continue
+            text = re.sub(r'\s+', ' ', figure['text']).strip()
+            for source in sources:
+                source_id = source['id']
+                assets = source.get('asset_ids', [])
+                if (source_id in covered or source.get('locator') != locator or
+                        source_id.rsplit(':s', 1)[0] != ref.rsplit(':s', 1)[0] or
+                        not isinstance(assets, list) or not any(asset in figure_assets for asset in assets)):
+                    continue
+                original = re.sub(r'\s+', ' ', source['text']).strip()
+                # Whole-word boundaries prevent a short label or number from
+                # matching a different value inside a longer token.
+                if not original or not re.search(r'(?<!\w)' + re.escape(original) + r'(?!\w)', text):
+                    continue
+                page['source_refs'].append(source_id)
+                covered.add(source_id)
+                restored.append(source_id)
+    if restored:
+        progress('大纲来源关联恢复：同页结构图已完整包含原文，补齐原页引用，无需补页或重写：' +
+                 ', '.join(restored))
+    return result
+
+
 def validate_structure(value):
     if not isinstance(value, dict):
         raise ValueError('首块结构分析必须为 JSON 对象')
@@ -161,6 +205,8 @@ def generate_file_outline(planner, sources, *, topic, audience, language, slide_
             if n:
                 allowed = {s['id'] for chunk in chunks[:n] for s in chunk}
                 checked = validate_outline(candidate['outline'], allowed, slide_count, template)
+                checked = _restore_figure_source_refs(
+                    checked, [s for s in sources if s['id'] in allowed], planner.progress)
                 refs = {ref for page in checked['slides'] for ref in page['source_refs']}
                 if refs != allowed:
                     raise ValueError('分块进度遗漏已读来源')
@@ -169,6 +215,7 @@ def generate_file_outline(planner, sources, *, topic, audience, language, slide_
                 validate_step_coverage(checked, read, detail=outline_detail, slide_count=slide_count)
                 if detailed:
                     validate_unit_coverage(checked, required=True)
+                candidate['outline'] = checked
             elif candidate.get('outline') is not None:
                 raise ValueError('尚未处理首块的进度不能包含大纲')
             state.update(candidate)
@@ -254,6 +301,7 @@ def generate_file_outline(planner, sources, *, topic, audience, language, slide_
                             learning_units=ledger, sources=read_sources, template=template, options=options,
                             draft_ready=save_pending)
             result = validate_outline(data, known_ids, slide_count, template)
+            result = _restore_figure_source_refs(result, known_sources, planner.progress)
             refs = {ref for page in result['slides'] for ref in page['source_refs']}
             if required_refs - refs:
                 raise ValueError('完整大纲遗漏已读来源：' + ', '.join(sorted(required_refs - refs)))

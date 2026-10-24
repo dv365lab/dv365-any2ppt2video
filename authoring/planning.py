@@ -8,7 +8,7 @@ from typing import Any, Callable
 import uuid
 
 from .llm import LLMClient, LLMError, StructuredOutputError
-from .content_contract import page_text_limits, normalize_outline_layout
+from .content_contract import page_text_limits, normalize_outline_layout, comparison_reflow_rules
 from .prompts import (generation_system_prompt, adaptive_notes_prompt, digest_prompt,
                       slide_prompt, source_context, asset_catalog)
 from .outline_detail import OUTLINE_DETAILS
@@ -160,13 +160,19 @@ def validate_visual(data: Any, source_ids: set[str], assets=None) -> dict[str, A
     kind = data["kind"]
     if kind == "none":
         return {"kind": "none", "caption": _text(data.get("caption", ""), "visual.caption", minimum=0, maximum=80)}
+    comparison_errors, comparison_paths = [], set()
     def field(callback, path):
         try:
             return callback()
         except ValueError as exc:
+            if kind == 'comparison':
+                comparison_errors.append(str(exc))
+                comparison_paths.add(path)
+                return None
             raise StructuredOutputError(str(exc), (path,)) from None
     result = {"kind": kind, "title": field(lambda: _text(data.get("title", ""), "visual.title", minimum=0, maximum=30), 'visual.title'),
-              "caption": field(lambda: _text(data.get("caption", ""), "visual.caption", minimum=0, maximum=80), 'visual.caption'),
+              "caption": field(lambda: (_display_text if kind == 'comparison' else _text)(
+                  data.get("caption", ""), "visual.caption", minimum=0, maximum=80), 'visual.caption'),
               "source_refs": field(lambda: _refs(data.get("source_refs"), source_ids, "visual.source_refs"), 'visual.source_refs')}
     if kind in {"architecture", "flow", "sequence"}:
         nodes, edges = data.get("nodes"), data.get("edges")
@@ -221,7 +227,7 @@ def validate_visual(data: Any, source_ids: set[str], assets=None) -> dict[str, A
         columns = data.get("columns")
         if not isinstance(columns, list) or len(columns) != 2:
             raise ValueError("comparison visual 必须有两栏 columns")
-        result["columns"], column_errors = [], []
+        result["columns"], column_errors, reflow = [], comparison_errors, 'visual.caption' in comparison_paths
         for index, column in enumerate(columns):
             if not isinstance(column, dict):
                 column_errors.append(f"visual.columns[{index}] 必须有 title/items")
@@ -229,16 +235,23 @@ def validate_visual(data: Any, source_ids: set[str], assets=None) -> dict[str, A
             clean_column = {}
             for key, check in (
                 ('title', lambda: _text(column.get('title'), f'visual.columns[{index}].title', maximum=16)),
-                ('items', lambda: _texts(column.get('items'), f'visual.columns[{index}].items', maximum=3, chars=28)),
+                ('items', lambda: _texts(column.get('items'), f'visual.columns[{index}].items',
+                                        maximum=3, chars=28, display=True)),
             ):
                 try:
                     clean_column[key] = check()
                 except ValueError as exc:
                     column_errors.append(str(exc))
+                    if key == 'items':
+                        reflow = True
             result['columns'].append(clean_column)
         if column_errors:
-            raise StructuredOutputError('\n'.join(column_errors) +
-                '。对比栏标题最多 16 字符；精简标题，保持各栏项目中的事实、单位和限制。', ('visual.columns',))
+            guidance = (comparison_reflow_rules() if reflow else
+                        '对比栏标题最多 16 字符；精简标题，保持各栏项目中的事实、单位和限制。')
+            paths = comparison_paths | {'visual.columns'}
+            if reflow:
+                paths.update(('visual.caption', 'bullets'))
+            raise StructuredOutputError('\n'.join(column_errors) + '。' + guidance, paths)
     else:
         asset_id = _text(data.get("asset_id"), "visual.asset_id", maximum=80)
         record = _asset_registry(assets).get(asset_id)
@@ -510,8 +523,7 @@ def _content_repair_context(outline, slide, sources, *, audience, language, temp
         '字符数按完整字符串计算，英文每个字母、数字、空格与标点各计 1 字符。'
         '同时满足单条、总量与模板限制；实际有图示时 subtitle 最多 26 字符，架构/流程/时序/对比图页 bullets 最多两条、每条最多 40 字符，'
         'image 页 bullets 最多四条、每条最多 46 字符。\n'
-        + ('comparison 每栏 1–3 条，栏标题最多 16 字符，items 每条硬上限 28 字符；'
-           '修复时尽量控制在 24 字符内预留余量，保留事实、数字、条件和单位，不用截断来凑字数。\n'
+        + (comparison_reflow_rules() + '\n'
            if slide.get('visual_kind') == 'comparison' else '')
         + '保持本页 index、layout、slide_type；two_column 恰好两栏，顶层 bullets=[]、subtitle=""；'
         '其余版式 columns=[]，section 的 subtitle=""。封面、目录、过渡和结尾只保留本页职责内的信息。\n'
