@@ -60,6 +60,19 @@ class IncrementalOutlineTests(unittest.TestCase):
                 self.assertEqual(result['learning_units'], ledger)
                 self.assertEqual((previous, ledger), before)
 
+    def test_unit_that_only_gains_sources_keeps_its_pages_and_cites_the_new_source(self):
+        old = [unit(1), unit(2)]
+        pages = [content(old[0]), content(old[1]), content(old[1], '示例')]
+        previous = outline(old, pages)
+        ledger = copy.deepcopy(old)
+        ledger[1]['source_refs'].append('doc:s0009')
+        result = prepare_incremental_outline(previous, ledger)
+        self.assertEqual(len(result['slides']), 3)
+        self.assertEqual(result['slides'][0], previous['slides'][0])
+        for page in result['slides'][1:]:
+            self.assertEqual(page['source_refs'], ['doc:s0002', 'doc:s0009'])
+        self.assertEqual(previous['slides'][1]['source_refs'], ['doc:s0002'])
+
     def test_noncontent_pages_and_unknown_fields_are_preserved_and_renumbered(self):
         old = [unit(1), unit(2)]
         pages = []

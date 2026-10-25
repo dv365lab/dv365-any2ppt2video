@@ -244,6 +244,26 @@ class PdfFigureTest(unittest.TestCase):
                        if item.startswith('asset_')]
         self.assertEqual(page_assets, [kept[0]['id']])
 
+        # A rerun must not ask again whether the first crop was complete: a flipped
+        # answer would change the sources and invalidate every downstream cache.
+        class Flipped:
+            calls = 0
+
+            def generate_json(self, system, prompt, validator, *, images=None):
+                Flipped.calls += 1
+                return validator({'is_figure': True, 'complete': True, 'kind': 'table', 'page_text': '',
+                                  'transcription': '另一种答案', 'title': '不同', 'caption': '不同',
+                                  'description': '不同的描述。' * 20, 'labels': []})
+
+        document2 = extract_source(path, allow_image_only=True, asset_dir=self.root / 'pages', collapse_builds=True)
+        assets2 = collect_assets([document2], self.root / 'assets', pdf_figures=True)
+        kept2 = read_figures([document2], assets2, Flipped(), cache_dir=self.root / 'cache',
+                             output_dir=self.root / 'assets')
+        self.assertEqual(Flipped.calls, 0)
+        self.assertEqual([item['id'] for item in kept2], [kept[0]['id']])
+        self.assertEqual(kept2[0]['figure']['box'], box)
+        self.assertEqual([s.text for s in document2.sections], [s.text for s in document.sections])
+
     def test_reading_validation(self):
         with self.assertRaises(ValueError):
             validate_reading({'is_figure': True, 'complete': True, 'title': '', 'caption': 'x', 'description': 'y'})

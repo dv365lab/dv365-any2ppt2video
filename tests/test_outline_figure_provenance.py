@@ -5,7 +5,7 @@ import unittest
 from unittest.mock import patch
 
 from authoring.llm import LLMClient, LLMConfig, LLMError
-from authoring.outline_pipeline import chunk_sources
+from authoring.outline_pipeline import chunk_sources, _restore_figure_source_refs
 from authoring.planning import Planner
 
 
@@ -81,7 +81,7 @@ class OutlineFigureProvenanceTests(unittest.TestCase):
         self.assertEqual(result['slides'][-1]['source_refs'], ['doc:s0002f01', 'doc:s0002'])
         self.assertEqual(result['slides'][:-1], self.first['slides'])
 
-    def test_unrepresented_text_and_unrelated_images_remain_coverage_errors(self):
+    def test_unrepresented_text_and_unrelated_images_require_real_source_analysis(self):
         cases = [
             ('unrepresented fact', {'text': 'Exclusive accesses\nThe transfer must be aligned.'}),
             ('different number', {'text': 'Exclusive accesses require 128 bytes.'}),
@@ -96,11 +96,14 @@ class OutlineFigureProvenanceTests(unittest.TestCase):
             with self.subTest(name=name):
                 sources = copy.deepcopy(self.sources)
                 sources[1].update(changes)
-                # Retain a two-chunk checkpoint even for longer negative examples.
-                with patch.object(LLMClient, 'complete', side_effect=AssertionError('不能重写整稿')) as complete:
-                    with self.assertRaisesRegex(LLMError, '完整大纲遗漏已读来源'):
+                self.assertEqual(_restore_figure_source_refs(self.pending, sources, self.messages.append),
+                                 self.pending)
+                with patch.object(LLMClient, 'complete', side_effect=LLMError('局部分析失败')) as complete:
+                    with self.assertRaisesRegex(LLMError, '遗漏来源.*局部分析失败'):
                         self.planner.generate_outline(sources, slide_count=None, checkpoint=self.checkpoint())
-                complete.assert_not_called()
+                self.assertEqual(complete.call_count, 1)
+                self.assertIn('遗漏来源局部分析', complete.call_args.args[1])
+                self.assertNotIn('existing_outline', complete.call_args.args[1])
 
     def test_whitespace_normalization_keeps_numbers_and_complete_text(self):
         sources = copy.deepcopy(self.sources)
@@ -131,9 +134,12 @@ class OutlineFigureProvenanceTests(unittest.TestCase):
         sources = copy.deepcopy(self.sources)
         sources[1]['text'] = '128'
         sources[2]['text'] = '图中原文标注：1280'
-        with patch.object(LLMClient, 'complete', side_effect=AssertionError('不能重写整稿')):
-            with self.assertRaisesRegex(LLMError, '完整大纲遗漏已读来源'):
+        self.assertEqual(_restore_figure_source_refs(self.pending, sources, self.messages.append), self.pending)
+        with patch.object(LLMClient, 'complete', side_effect=LLMError('局部分析失败')) as complete:
+            with self.assertRaisesRegex(LLMError, '遗漏来源.*局部分析失败'):
                 self.planner.generate_outline(sources, slide_count=None, checkpoint=self.checkpoint())
+        self.assertEqual(complete.call_count, 1)
+        self.assertIn('遗漏来源局部分析', complete.call_args.args[1])
 
     def test_already_cited_original_source_does_not_change_other_pages(self):
         checkpoint = self.checkpoint()

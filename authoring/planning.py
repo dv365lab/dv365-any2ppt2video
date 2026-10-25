@@ -82,6 +82,26 @@ def _refs(value: Any, source_ids: set[str], field: str = "source_refs") -> list[
     return refs
 
 
+def _pack_facts(value, limit=4, chars=200):
+    """Join adjacent facts in order when there are too many; no text is removed.
+
+    The fact count is formatting. Merging is used only when every fact remains
+    verbatim and the result fits; otherwise the original value is validated.
+    """
+    if (not isinstance(value, list) or len(value) <= limit or
+            not all(isinstance(item, str) and item.strip() for item in value)):
+        return value
+    packed = []
+    for fact in (item.strip() for item in value):
+        if packed:
+            separator = '' if re.search(r'[。！？；]$', packed[-1]) else (' ' if packed[-1].endswith('.') else '；')
+            if len(packed[-1]) + len(separator) + len(fact) <= chars:
+                packed[-1] += separator + fact
+                continue
+        packed.append(fact)
+    return packed if len(packed) <= limit else value
+
+
 def validate_learning_units(value, source_ids):
     if not isinstance(value, list) or not 1 <= len(value) <= 100:
         raise ValueError('learning_units 必须包含 1–100 个来源支持的独立讲解单元')
@@ -95,7 +115,7 @@ def validate_learning_units(value, source_ids):
         ids.add(unit_id)
         result.append({'id': unit_id, 'title': _text(unit.get('title'), 'learning_unit.title', maximum=100),
             'objective': _text(unit.get('objective'), 'learning_unit.objective', maximum=200),
-            'facts': _texts(unit.get('facts'), 'learning_unit.facts', maximum=4, chars=200),
+            'facts': _texts(_pack_facts(unit.get('facts')), 'learning_unit.facts', maximum=4, chars=200),
             'source_refs': _refs(unit.get('source_refs'), source_ids, 'learning_unit.source_refs')})
     return result
 

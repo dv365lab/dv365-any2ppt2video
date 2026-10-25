@@ -109,17 +109,72 @@ class OutlineTeachingPipelineTests(unittest.TestCase):
         self.assertEqual(result['learning_units'], self.units[:2])
         self.assertEqual([page['learning_unit_ids'] for page in result['slides']], [['unit_1'], ['unit_2']])
 
-    def test_later_unit_analysis_cannot_drop_an_existing_unit(self):
+    def test_later_unit_analysis_returns_only_changes_and_existing_units_are_kept(self):
         replies = [STRUCTURE, {'learning_units': self.units[:1]}, self.outline(1),
-                   {'learning_units': self.units[1:2]}, {'learning_units': self.units[:2]}, self.outline(2)]
+                   {'learning_units': self.units[1:2]}, self.outline(2)]
         with patch.object(LLMClient, 'complete', side_effect=[json.dumps(value, ensure_ascii=False)
                                                            for value in replies]) as complete:
             result = self.planner.generate_outline(self.sources[:2], slide_count=None)
         prompts = [call.args[1] for call in complete.call_args_list]
         self.assertEqual([self.stage(prompt) for prompt in prompts],
-                         ['structure', 'units', 'initial', 'units', 'repair', 'refine'])
-        self.assertIn('累计台账不能丢失已有单元及其来源：unit_1', prompts[-2])
+                         ['structure', 'units', 'initial', 'units', 'refine'])
+        self.assertIn('只输出本轮新增的单元', prompts[3])
+        self.assertNotIn('只输出本轮新增的单元', prompts[1])
         self.assertEqual(result['learning_units'], self.units[:2])
+
+    def test_revised_unit_keeps_earlier_sources(self):
+        revised = {**self.units[0], 'facts': ['输入仍在主机内存中', '第二块补充的边界'], 'source_refs': ['doc:s0002']}
+        merged = [{**revised, 'source_refs': ['doc:s0001', 'doc:s0002']}, self.units[1]]
+        final = {'title': '分步教程', 'slides': [
+            {'index': index, 'title': unit['title'], 'content_points': unit['facts'], 'layout': 'content',
+             'slide_type': 'content', 'source_refs': unit['source_refs'], 'learning_unit_ids': [unit['id']]}
+            for index, unit in enumerate(merged, 1)]}
+        replies = [STRUCTURE, {'learning_units': self.units[:1]}, self.outline(1),
+                   {'learning_units': [revised, self.units[1]]}, final]
+        with patch.object(LLMClient, 'complete', side_effect=[json.dumps(value, ensure_ascii=False)
+                                                           for value in replies]):
+            result = self.planner.generate_outline(self.sources[:2], slide_count=None)
+        self.assertEqual(result['learning_units'], merged)
+
+    def test_empty_change_list_keeps_the_existing_ledger(self):
+        sources = [{'id': f'doc:s{index:04}', 'text': f'事实 {index}。' + '补充说明。' * 400}
+                   for index in (1, 2)]
+        unit = {'id': 'unit_1', 'title': '同一机制', 'objective': '理解机制', 'facts': ['事实 1'],
+                'source_refs': ['doc:s0001']}
+        first = {'title': '课程', 'slides': [{'index': 1, 'title': '同一机制', 'content_points': ['事实 1'],
+                 'layout': 'content', 'slide_type': 'content', 'source_refs': ['doc:s0001'],
+                 'learning_unit_ids': ['unit_1']}]}
+        second = copy.deepcopy(first)
+        second['slides'][0]['source_refs'].append('doc:s0002')
+        replies = [STRUCTURE, {'learning_units': [unit]}, first, {'learning_units': []}, second]
+        with patch.object(LLMClient, 'complete', side_effect=[json.dumps(value, ensure_ascii=False)
+                                                           for value in replies]):
+            result = self.planner.generate_outline(sources, slide_count=None)
+        self.assertEqual(result['learning_units'], [unit])
+        with patch.object(LLMClient, 'complete', side_effect=[json.dumps(value, ensure_ascii=False) for value in
+                          [STRUCTURE, {'learning_units': [unit]}, first, {'learning_units': {}},
+                           {'learning_units': []}, second]]) as complete:
+            self.planner.generate_outline(sources, slide_count=None)
+        self.assertIn('只含新增或修订的单元', complete.call_args_list[4].args[1])
+
+    def test_more_than_four_short_facts_are_joined_without_losing_text(self):
+        facts = [f'事实{index}：条件与数值 {index}。' for index in range(1, 10)]
+        unit = {**self.units[0], 'facts': facts}
+        replies = [STRUCTURE, {'learning_units': [unit]}, self.outline(1)]
+        with patch.object(LLMClient, 'complete', side_effect=[json.dumps(value, ensure_ascii=False)
+                                                           for value in replies]) as complete:
+            result = self.planner.generate_outline(self.sources[:1], slide_count=None)
+        self.assertEqual(complete.call_count, 3)
+        packed = result['learning_units'][0]['facts']
+        self.assertLessEqual(len(packed), 4)
+        self.assertTrue(all(len(fact) <= 200 for fact in packed))
+        self.assertEqual(''.join(packed), ''.join(facts))
+
+    def test_facts_that_cannot_fit_four_entries_still_require_model_repair(self):
+        from authoring.planning import validate_learning_units
+        unit = {**self.units[0], 'facts': ['长事实' * 60] * 5}
+        with self.assertRaisesRegex(ValueError, '1–4 条'):
+            validate_learning_units([unit], {'doc:s0001'})
 
     def test_fixed_page_count_skips_teaching_ledger_in_every_chunk(self):
         outlines = [{'title': '分步教程', 'slides': [{

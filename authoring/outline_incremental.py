@@ -47,7 +47,9 @@ def prepare_incremental_outline(previous_outline, learning_units):
     New and revised units are filled by the existing local coverage repair.
     Ambiguous bindings are left intact for that repair instead of being deleted
     or silently assigned to a different unit. The full dictionaries are compared
-    so changes to titles, objectives, facts and sources all invalidate old pages.
+    so changes to titles, objectives and facts invalidate old pages. A unit
+    that only gains sources (for example a repeated slide) keeps its pages and
+    the new sources are appended to them.
     """
     if (not isinstance(previous_outline, dict) or not isinstance(previous_outline.get('slides'), list)
             or not all(isinstance(page, dict) for page in previous_outline['slides'])):
@@ -57,15 +59,29 @@ def prepare_incremental_outline(previous_outline, learning_units):
     removed = old_units.keys() - new_units.keys()
     if removed:
         raise ValueError('累计台账不能丢失已有单元：' + ', '.join(sorted(removed)))
-    changed = {unit_id for unit_id, old_unit in old_units.items() if old_unit != new_units[unit_id]}
+    changed, added = set(), {}
+    for unit_id, old_unit in old_units.items():
+        new_unit = new_units[unit_id]
+        if old_unit == new_unit:
+            continue
+        old_refs, new_refs = old_unit.get('source_refs'), new_unit.get('source_refs')
+        if ({k: v for k, v in old_unit.items() if k != 'source_refs'} ==
+                {k: v for k, v in new_unit.items() if k != 'source_refs'}
+                and isinstance(old_refs, list) and isinstance(new_refs, list) and set(old_refs) <= set(new_refs)):
+            added[unit_id] = [ref for ref in new_refs if ref not in old_refs]
+        else:
+            changed.add(unit_id)
     result = copy.deepcopy(previous_outline)
     result['learning_units'] = copy.deepcopy(learning_units)
     retained = []
     for page in result['slides']:
         refs = page.get('learning_unit_ids')
-        if (page.get('slide_type') == 'content' and isinstance(refs, list) and len(refs) == 1
-                and isinstance(refs[0], str) and refs[0] in changed):
+        bound = (page.get('slide_type') == 'content' and isinstance(refs, list) and len(refs) == 1
+                 and isinstance(refs[0], str))
+        if bound and refs[0] in changed:
             continue
+        if bound and refs[0] in added and isinstance(page.get('source_refs'), list):
+            page['source_refs'] += [ref for ref in added[refs[0]] if ref not in page['source_refs']]
         page['index'] = len(retained) + 1
         retained.append(page)
     result['slides'] = retained

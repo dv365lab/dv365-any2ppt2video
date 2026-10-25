@@ -360,25 +360,43 @@ def read_figures(documents, assets, client, *, cache_dir, output_dir, progress=N
                 'model': model_identity, 'language': language, 'text': page_text}, sort_keys=True,
                 ensure_ascii=False).encode('utf-8')).hexdigest()
             cached = cache_dir / f'{key}.json'
+            # The first crop's "incomplete, merge" decision has no full reading of
+            # its own; without this record every run would ask again, and a
+            # different answer would silently change the sources and caches.
+            decision = cache_dir / f'{key}.recrop.json'
             fresh = False
             try:
                 reading = validate_reading(json.loads(cached.read_text(encoding='utf-8')))
                 emit(f'复用第 {figure["page"]} 页结构图读图结果')
             except (OSError, ValueError):
-                emit(f'视觉模型读图：第 {figure["page"]} 页结构图 {figure["index"]}（判断 → 分块放大转写 → 依据转写解读）')
+                replayed = None
+                if attempts == 1:
+                    try:
+                        replayed = validate_classification(json.loads(decision.read_text(encoding='utf-8')))
+                        if not (replayed['is_figure'] and not replayed['complete'] and replayed.get('bbox')):
+                            replayed = None
+                    except (OSError, ValueError):
+                        replayed = None
                 fresh = True
-                try:
-                    reading = client.generate_json(_SYSTEM, _classify_prompt(record, page_text), validate_classification,
-                                                   images=[_jpeg(figure['page_image']), _png(record['path'])])
-                except LLMError as error:
-                    message = f'第 {figure["page"]} 页结构图未能由视觉模型读取（{error}）；图片仍随本页提供，讲解以页面文字为准。'
-                    document.warnings.append(message)
-                    emit('资料提示：' + message)
-                    reading = None
-                    break
+                if replayed is not None:
+                    reading = replayed
+                    emit(f'复用第 {figure["page"]} 页结构图裁剪判断（合并相连图形）')
+                else:
+                    emit(f'视觉模型读图：第 {figure["page"]} 页结构图 {figure["index"]}（判断 → 分块放大转写 → 依据转写解读）')
+                    try:
+                        reading = client.generate_json(_SYSTEM, _classify_prompt(record, page_text), validate_classification,
+                                                       images=[_jpeg(figure['page_image']), _png(record['path'])])
+                    except LLMError as error:
+                        message = f'第 {figure["page"]} 页结构图未能由视觉模型读取（{error}）；图片仍随本页提供，讲解以页面文字为准。'
+                        document.warnings.append(message)
+                        emit('资料提示：' + message)
+                        reading = None
+                        break
             if reading['is_figure'] and not reading['complete'] and attempts == 1:
                 changed = _recrop(record, reading, output_dir) if reading.get('bbox') else False
                 if changed:
+                    if fresh:
+                        decision.write_text(json.dumps(reading, ensure_ascii=False, indent=2), encoding='utf-8')
                     old, new = changed
                     box = figure['box']
                     for other in figure_records(assets):
@@ -448,8 +466,11 @@ def read_figures(documents, assets, client, *, cache_dir, output_dir, progress=N
             record['source_refs'].append(chunk_id)
         record['caption'] = reading['caption']
         # Cell-level facts serve the pages that show this figure; the outline only needs the meaning.
+        # page_text is the vision transcription of page text outside this figure.
+        # Outline coverage uses it to tell a figure-only OCR page from page prose.
         figure.update(chunk_id=chunk_id, title=reading['title'], kind=reading['kind'], complete=complete,
-                      transcription=reading['transcription'], checks=reading['checks'])
+                      transcription=reading['transcription'], checks=reading['checks'],
+                      page_text=reading['page_text'])
         transcript = reading['page_text']
         ocr_pages = document.metadata.get('ocr_pages', [])
         if transcript and len(page_refs) == 1 and figure['page'] in ocr_pages and number == 1:

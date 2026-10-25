@@ -140,6 +140,18 @@ class OutlineIncrementalPipelineTests(unittest.TestCase):
         self.assertEqual([item['index'] for item in result['slides']], list(range(1, 15)))
         self.assertEqual(result['learning_units'], [*self.units, third])
 
+    def test_sources_only_change_keeps_pages_and_needs_no_page_request(self):
+        checkpoint = self.checkpoint()
+        checkpoint.update(learning_units=copy.deepcopy(self.old_units), units_chunk=0)
+        result, complete = self.generate([{'learning_units': [{'id': 'unit_01', 'source_refs': ['doc:s0002']}]}],
+                                         checkpoint=checkpoint)
+        self.assertEqual(complete.call_count, 1)
+        self.assertEqual(stage(complete.call_args.args[2]), 'units')
+        self.assertEqual(len(result['slides']), 12)
+        self.assertEqual(result['slides'][0]['source_refs'], ['doc:s0001', 'doc:s0002'])
+        self.assertEqual(result['slides'][1:], self.first['slides'][1:])
+        self.assertEqual(result['learning_units'][0], {**self.old_units[0], 'source_refs': ['doc:s0001', 'doc:s0002']})
+
     def test_fixed_page_count_and_compact_outlines_keep_full_refinement(self):
         for detail, count in [('detailed', 12), ('compact', None)]:
             with self.subTest(detail=detail, count=count):
