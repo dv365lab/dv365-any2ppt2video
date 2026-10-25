@@ -23,3 +23,6 @@ outputs/
 /examples/*.chapters.txt
 /examples/sample_notes_review.md
 /examples/sample_timeline.json
+
+# Local agent memory / workspace data
+.workbuddy-ai/
