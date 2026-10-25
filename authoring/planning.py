@@ -394,9 +394,46 @@ def fold_stray_columns(data: Any, layout: str) -> Any:
     return folded
 
 
+def _normalize_display_citations(data, source_ids):
+    """Remove duplicated provenance markers, keeping facts and declared refs.
+
+    Only complete bracketed IDs already declared by this page and verified
+    against its sources qualify. Quoted/code text and technical parentheses
+    stay literal; identifiers and source_refs are never display fields.
+    """
+    declared = data.get('source_refs') if isinstance(data, dict) else None
+    if not isinstance(declared, list):
+        return data
+    refs = {ref for ref in declared if isinstance(ref, str) and ref in source_ids}
+    if not refs:
+        return data
+    ids = '|'.join(re.escape(ref) for ref in sorted(refs))
+    pairs = '|'.join(re.escape(left) + r'\s*(?:' + ids + r')\s*' + re.escape(right)
+                     for left, right in (('(', ')'), ('（', '）'), ('[', ']'), ('【', '】')))
+    marker = re.compile(r'[ \t]*(?:' + pairs + ')')
+    fields = {'title', 'subtitle', 'bullets', 'caption', 'label', 'detail', 'items'}
+    containers = {'visual', 'columns', 'nodes', 'edges'}
+
+    def clean(value, field=None):
+        if isinstance(value, str) and field in fields:
+            if re.search(r'''[`'"“”‘’\\]|://|\S+\.[A-Za-z][A-Za-z0-9]*\b|[A-Za-z]:/|'''
+                         r'(?:^|\s)\.{0,2}/|[\u3400-\u9fff]/|/[\u3400-\u9fff]', value):
+                return value
+            return marker.sub('', value)
+        if isinstance(value, list):
+            return [clean(item, field) for item in value]
+        if isinstance(value, dict):
+            return {key: clean(item, key) if key in fields | containers else item
+                    for key, item in value.items()}
+        return value
+
+    return clean(data)
+
+
 def validate_slide_content(data: dict[str, Any], source_ids: set[str], expected: dict[str, Any],
                            assets=None, template=None) -> dict[str, Any]:
     data = fold_stray_columns(data, expected["layout"])
+    data = _normalize_display_citations(data, source_ids)
     errors, repair_paths = [], set()
     def check(callback, fallback, paths=()):
         try:
