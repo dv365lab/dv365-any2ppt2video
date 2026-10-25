@@ -8,7 +8,7 @@ from typing import Any, Callable
 import uuid
 
 from .llm import LLMClient, LLMError, StructuredOutputError
-from .content_contract import page_text_limits, normalize_outline_layout, comparison_reflow_rules
+from .content_contract import page_text_limits, normalize_outline_layout, comparison_reflow_rules, image_reflow_rules
 from .prompts import (generation_system_prompt, adaptive_notes_prompt, digest_prompt,
                       slide_prompt, source_context, asset_catalog)
 from .outline_detail import OUTLINE_DETAILS
@@ -455,6 +455,12 @@ def validate_slide_content(data: dict[str, Any], source_ids: set[str], expected:
         result["visual"] = visual
     check(lambda: validate_template_content(result, template), result, ('title', 'subtitle', 'bullets', 'columns'))
     if errors:
+        if (isinstance(raw_visual, dict) and raw_visual.get('kind') == 'image'
+                and repair_paths & {'bullets', 'visual.caption'}):
+            # Dense figure labels can exceed a full bullet list. Let the model
+            # redistribute them into the caption instead of discarding facts.
+            repair_paths.update(('bullets', 'visual.caption'))
+            errors.append(image_reflow_rules(capacity))
         # Parent replacements subsume child paths; never patch both separately.
         paths = {path for path in repair_paths if not any(path.startswith(parent + '.') for parent in repair_paths)}
         raise StructuredOutputError('\n'.join(dict.fromkeys(errors)), paths, repair_base=data)
@@ -489,6 +495,44 @@ def _split_long_bullets(bullets: Any, max_chars: int, max_count: int) -> Any:
     return result
 
 
+def _reflow_image_labels(data, limits):
+    """Move whole, explicitly enumerated labels to the caption; never paraphrase.
+
+    Only simple Latin labels with balanced parentheses are eligible. Code,
+    quoted literals and prose keep the normal model/validation repair path.
+    A copied category prefix keeps each moved label's original attribution.
+    """
+    bullets, visual = data.get('bullets'), data.get('visual')
+    if (not isinstance(bullets, list) or not all(isinstance(text, str) for text in bullets)
+            or not isinstance(visual, dict) or not isinstance(visual.get('caption'), str)):
+        return data
+    caption, result = visual['caption'], []
+    for text in bullets:
+        if len(text) <= limits['bullet_chars']:
+            result.append(text)
+            continue
+        prefix, colon, body = text.partition('：')
+        labels = body.split('、')
+        if (not colon or len(labels) < 2 or any(
+                not re.fullmatch(r'[A-Za-z0-9= _/().（）+\-]+', label)
+                or label.count('(') != label.count(')')
+                or label.count('（') != label.count('）') for label in labels)):
+            return data
+        prefix += colon
+        for cut in range(len(labels) - 1, 0, -1):
+            head, tail = prefix + '、'.join(labels[:cut]), prefix + '、'.join(labels[cut:])
+            combined = caption + ('；' if caption else '') + tail
+            if len(head) <= limits['bullet_chars'] and len(combined) <= 80:
+                result.append(head)
+                caption = combined
+                break
+        else:
+            return data
+    if result == bullets:
+        return data
+    return {**data, 'bullets': result, 'visual': {**visual, 'caption': caption}}
+
+
 def bind_planned_asset(data: Any, expected: dict[str, Any], assets, template=None) -> Any:
     """The outline owns which original figure a page shows; keep it deterministic.
 
@@ -511,8 +555,9 @@ def bind_planned_asset(data: Any, expected: dict[str, Any], assets, template=Non
              "caption": caption or str(record.get("caption") or "")[:80]}
     for key in ("nodes", "edges", "columns"):
         bound.pop(key, None)
-    return {**data, "source_refs": list(dict.fromkeys([ref for ref in refs if isinstance(ref, str)] + allowed)),
-            "visual": bound}
+    bound_data = {**data, "source_refs": list(dict.fromkeys([ref for ref in refs if isinstance(ref, str)] + allowed)),
+                  "visual": bound}
+    return _reflow_image_labels(bound_data, limits)
 
 
 def figure_image(slide: dict[str, Any], assets) -> dict[str, Any] | None:
@@ -545,6 +590,8 @@ def _content_repair_context(outline, slide, sources, *, audience, language, temp
         'image 页 bullets 最多四条、每条最多 46 字符。\n'
         + (comparison_reflow_rules() + '\n'
            if slide.get('visual_kind') == 'comparison' else '')
+        + (image_reflow_rules(limits) + '\n'
+           if visuals == 'auto' and slide.get('visual_kind') == 'image' else '')
         + '保持本页 index、layout、slide_type；two_column 恰好两栏，顶层 bullets=[]、subtitle=""；'
         '其余版式 columns=[]，section 的 subtitle=""。封面、目录、过渡和结尾只保留本页职责内的信息。\n'
         + ('visuals=off，不生成 visual，使用文字和原模板。\n' if visuals == 'off' else

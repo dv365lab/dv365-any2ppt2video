@@ -10,7 +10,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from .skill_guidance import stage_guidance
-from .content_contract import page_text_limits, comparison_reflow_rules
+from .content_contract import page_text_limits, comparison_reflow_rules, image_reflow_rules
 from .outline_detail import OUTLINE_DETAILS, source_steps
 
 SYSTEM_PROMPT = """你是专业的演示文稿策划、技术编辑和口播稿作者。严格遵循用户任务和 JSON 输出约束。
@@ -267,6 +267,7 @@ def slide_prompt(outline: dict[str, Any], slide: dict[str, Any], sources: list[d
             visual_example['columns'] = [{'title': '资料中的对象A', 'items': ['资料支持的比较事实']},
                                          {'title': '资料中的对象B', 'items': ['同一维度的比较事实']}]
         elif kind == 'image':
+            page_structure += image_reflow_rules(limits)
             catalog = asset_catalog(assets, sources)
             planned = slide.get('asset_id')
             visual_example['asset_id'] = planned or (catalog[0]['id'] if catalog else '从已核验清单选择id')

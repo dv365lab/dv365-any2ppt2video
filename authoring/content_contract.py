@@ -1,6 +1,18 @@
 """The same effective page text limits for model prompts and validation."""
 
 
+def image_reflow_rules(limits):
+    return (
+        f"image 页 bullets 最多 {limits['max_bullets']} 条、每条最多 {limits['bullet_chars']} 字符，"
+        'visual.caption 最多 80 字符；要点与图注可以联动重排，保留原图主题及全部独立事实。'
+        '要点已满时不要继续把英文名称枚举挤进同一条；用准确中文称谓组织读图要点，'
+        '将必要的完整英文名称及其中文对应关系移入图注，或在条数允许时拆分、合并相关短句。'
+        '接口编号、对象归属、数字精度、单位、位宽与常量位必须保持一致，'
+        '代码和位值字面量逐字保留，不截断单词、不发明缩写、不删除独立事实。'
+        '不要只列原文标签或重复图中全部英文；凝练同义表达，提交前逐字符检查两处容量。'
+    )
+
+
 def comparison_reflow_rules():
     return (
         'comparison 的 visual.columns 恰好两栏，每栏 items 为 1–3 条、每条最多 28 字符，'
