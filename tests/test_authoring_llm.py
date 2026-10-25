@@ -102,6 +102,23 @@ class LLMContracts(unittest.TestCase):
             self.client(retries=2, timeout=600).generate_json('system', 'prompt', validate)
         self.assertEqual(len(_Endpoint.requests), 2)
 
+    def test_empty_response_during_local_field_repair_retries_only_that_patch(self):
+        from authoring.llm import StructuredOutputError
+        empty = {'choices': [{'message': {'content': None}, 'finish_reason': 'stop'}]}
+        _Endpoint.responses = [(200, _chat({'title': 'title is much too long', 'facts': ['preserve this']})),
+                               (200, empty), (200, _chat({'title': 'short'}))]
+        client = self.client(retries=1, enable_reasoning=True, reasoning_effort='high')
+        def validate(data):
+            if len(data['title']) > 10:
+                raise StructuredOutputError('title 超限', ('title',))
+            return data
+        with patch('authoring.llm.time.sleep'):
+            result = client.generate_json('system', 'prompt', validate)
+        self.assertEqual(result, {'title': 'short', 'facts': ['preserve this']})
+        bodies = [entry[2] for entry in _Endpoint.requests]
+        self.assertEqual([body['reasoning_effort'] for body in bodies], ['high', 'low', 'low'])
+        self.assertEqual([body['max_completion_tokens'] for body in bodies], [8192, 2048, 2048])
+
     def test_local_repair_token_growth_has_a_separate_small_ceiling(self):
         from authoring.llm import StructuredOutputError
         partial = {'choices': [{'message': {'content': '{"title":'}, 'finish_reason': 'length'}]}
@@ -289,6 +306,34 @@ class LLMContracts(unittest.TestCase):
             self.assertEqual(client.generate_json('system', 'prompt'), {'ok': True})
         self.assertTrue(any('503' in message and '重试' in message for message in messages))
         self.assertNotIn('private-test-key', '\n'.join(messages))
+
+    def test_empty_model_response_retries_once_with_lower_reasoning_effort(self):
+        messages = []
+        empty = {'choices': [{'message': {'content': None}, 'finish_reason': 'stop'}]}
+        _Endpoint.responses = [(200, empty), (200, _chat({'ok': True}))]
+        client = LLMClient(self.client(retries=1, enable_reasoning=True, reasoning_effort='high').config,
+                           progress=messages.append)
+        with patch('authoring.llm.time.sleep'):
+            self.assertEqual(client.generate_json('system', 'prompt'), {'ok': True})
+        bodies = [entry[2] for entry in _Endpoint.requests]
+        self.assertEqual([body['reasoning_effort'] for body in bodies], ['high', 'low'])
+        self.assertEqual([body['max_completion_tokens'] for body in bodies], [8192, 8192])
+        self.assertTrue(any('正文为空' in message and '重试' in message for message in messages))
+
+    def test_repeated_empty_model_responses_fail_with_actionable_error(self):
+        empty = {'choices': [{'message': {'content': None}, 'finish_reason': 'stop'}]}
+        _Endpoint.responses = [(200, empty), (200, empty)]
+        with patch('authoring.llm.time.sleep'), self.assertRaisesRegex(LLMError, '连续.*未返回正文'):
+            self.client(retries=1).generate_json('system', 'prompt')
+        self.assertEqual(len(_Endpoint.requests), 2)
+
+    def test_explicit_model_refusal_is_not_retried_as_an_empty_response(self):
+        refusal = {'choices': [{'message': {'content': None, 'refusal': 'not allowed'},
+                                'finish_reason': 'content_filter'}]}
+        _Endpoint.responses = [(200, refusal), (200, _chat({'ok': True}))]
+        with self.assertRaisesRegex(LLMError, '拒绝|过滤'):
+            self.client(retries=1).generate_json('system', 'prompt')
+        self.assertEqual(len(_Endpoint.requests), 1)
 
     def test_rate_limit_retries_wait_for_cooldown(self):
         _Endpoint.responses = [(429, {'error':'rate limited'}), (200, _chat({'ok':True}))]

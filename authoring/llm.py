@@ -32,6 +32,10 @@ class LLMConnectionError(LLMError):
     """A connection/read failure, distinct from schema or authorization errors."""
 
 
+class LLMEmptyResponseError(LLMError):
+    """The service completed a request but returned no user-visible text."""
+
+
 class LLMRateLimitError(LLMError):
     """A 429 response retaining its safe cooldown without exposing server text."""
     def __init__(self, message=None, *, retry_after=None):
@@ -504,12 +508,17 @@ class LLMClient:
         try:
             provider = self.config.provider
             truncated = False
+            refused = False
             if provider == "anthropic":
-                truncated = data.get("stop_reason") == "max_tokens"
+                stop_reason = data.get("stop_reason")
+                truncated = stop_reason == "max_tokens"
+                refused = stop_reason == "refusal"
                 text = "".join(p.get("text", "") for p in data.get("content", []) if p.get("type") == "text")
             elif provider == "google":
                 candidate = data.get("candidates", [])[0]
-                truncated = candidate.get("finishReason") == "MAX_TOKENS"
+                finish_reason = candidate.get("finishReason")
+                truncated = finish_reason == "MAX_TOKENS"
+                refused = finish_reason in {"SAFETY", "RECITATION", "BLOCKLIST", "PROHIBITED_CONTENT"}
                 text = "".join(p.get("text", "") for p in candidate.get("content", {}).get("parts", []) if not p.get("thought"))
             elif provider == "ollama":
                 text = data["message"]["content"]
@@ -518,18 +527,26 @@ class LLMClient:
                     truncated = (data.get("incomplete_details") or {}).get("reason") == "max_output_tokens"
                     if not truncated:
                         raise LLMError("大模型 Responses 输出不完整，请增大 max_tokens 或检查服务")
+                refused = any(part.get("type") == "refusal"
+                              for item in data.get("output", []) if isinstance(item, dict)
+                              for part in item.get("content", []) if isinstance(part, dict))
                 text = data.get("output_text") or "".join(p.get("text", "") for item in data.get("output", [])
                     if item.get("type") == "message" for p in item.get("content", []) if p.get("type") == "output_text")
             else:
                 choice = data["choices"][0]
-                truncated = choice.get("finish_reason") == "length"
-                text = choice["message"].get("content")
+                finish_reason = choice.get("finish_reason")
+                message = choice["message"]
+                truncated = finish_reason == "length"
+                refused = bool(message.get("refusal")) or finish_reason == "content_filter"
+                text = message.get("content")
                 if isinstance(text, list):
                     text = "".join(p.get("text", "") for p in text if p.get("type") == "text")
+            if refused:
+                raise LLMError("大模型拒绝了本次请求或触发内容过滤，未返回可用正文")
             if truncated:
                 raise LLMOutputTruncated(text)
             if not isinstance(text, str) or not text.strip():
-                raise LLMError("大模型没有返回正文（可能被拒绝或仅返回推理），请检查模型和请求")
+                raise LLMEmptyResponseError("大模型接口已响应，但没有返回正文；可能只返回了推理内容")
             return text
         except (KeyError, IndexError, TypeError, AttributeError):
             raise LLMError("大模型响应结构与所选接口类型不匹配") from None
@@ -552,10 +569,13 @@ class LLMClient:
         repair_base, repair_paths = None, ()
         repair_context, local_repair = None, False
         rate_retries, connection_retries, service_retries = 0, 0, 0
+        empty_response_retries, empty_retry_reasoning_effort = 0, None
         local_timeout = min(self.config.timeout, 90)
         while True:
             # Per-call recovery must not mutate the saved profile or cache identity.
             call_config = replace(self.config, max_tokens=token_budget)
+            if empty_retry_reasoning_effort is not None and not local_repair:
+                call_config = replace(call_config, reasoning_effort=empty_retry_reasoning_effort)
             if local_repair:
                 call_config = replace(call_config, timeout=local_timeout, retries=0,
                                       reasoning_effort='low' if self.config.enable_reasoning else self.config.reasoning_effort)
@@ -566,6 +586,23 @@ class LLMClient:
             try:
                 content = (client.complete(system, prompt, images=images) if images
                            else client.complete(system, prompt))
+                empty_response_retries, empty_retry_reasoning_effort = 0, None
+            except LLMEmptyResponseError:
+                if empty_response_retries >= self.config.retries:
+                    raise LLMError(f"大模型连续 {empty_response_retries + 1} 次未返回正文；"
+                                   "请检查模型服务和推理配置，已保存进度可在调整后继续") from None
+                empty_response_retries += 1
+                lowered_reasoning = (self.config.enable_reasoning
+                    and self.config.provider in {"openai", "azure_openai"}
+                    and self.config.reasoning_effort != "low")
+                if lowered_reasoning:
+                    empty_retry_reasoning_effort = "low"
+                recovery = "，临时将推理强度降为 low" if lowered_reasoning else ""
+                self._notify(f"大模型接口返回成功但正文为空，正在重试当前请求 "
+                             f"（第 {empty_response_retries}/{self.config.retries} 次{recovery}；"
+                             "保持原有内容和校验要求）")
+                time.sleep(min(2 ** (empty_response_retries - 1), 8))
+                continue
             except LLMRateLimitError as failure:
                 # Field patches deliberately disable inner transport retries.
                 # Their owning profile still controls cooldown retries for 429.
