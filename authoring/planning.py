@@ -9,7 +9,8 @@ import uuid
 
 from .llm import LLMClient, LLMError, StructuredOutputError
 from .content_contract import (page_text_limits, normalize_outline_layout, comparison_reflow_rules,
-                               image_reflow_rules, OUTLINE_POINT_CHARS, OUTLINE_VISUAL_GOAL_CHARS)
+                               image_reflow_rules, OUTLINE_POINT_CHARS, OUTLINE_VISUAL_GOAL_CHARS,
+                               display_capacity, visual_text_limits, template_text_limits)
 from .prompts import (generation_system_prompt, adaptive_notes_prompt, digest_prompt,
                       slide_prompt, source_context, asset_catalog, display_language_rule)
 from .outline_detail import OUTLINE_DETAILS
@@ -177,89 +178,107 @@ def _asset_registry(assets) -> dict[str, dict[str, Any]]:
     return {item["id"]: item for item in assets if isinstance(item, dict) and isinstance(item.get("id"), str)}
 
 
-def validate_visual(data: Any, source_ids: set[str], assets=None) -> dict[str, Any]:
+def validate_visual(data: Any, source_ids: set[str], assets=None, *, english_only=False) -> dict[str, Any]:
     if not isinstance(data, dict) or data.get("kind") not in VISUAL_KINDS:
         raise ValueError("visual 必须为含有效 kind 的对象")
     kind = data["kind"]
+    limits = visual_text_limits(english_only)
     if kind == "none":
-        return {"kind": "none", "caption": _text(data.get("caption", ""), "visual.caption", minimum=0, maximum=80)}
-    comparison_errors, comparison_paths = [], set()
+        return {"kind": "none", "caption": _text(data.get("caption", ""), "visual.caption", minimum=0, maximum=limits['caption_chars'])}
+    visual_errors, visual_paths = [], set()
     def field(callback, path):
         try:
             return callback()
         except ValueError as exc:
-            if kind == 'comparison':
-                comparison_errors.append(str(exc))
-                comparison_paths.add(path)
+            if kind in {'comparison', 'architecture', 'flow', 'sequence'}:
+                visual_errors.append(str(exc))
+                visual_paths.add(path)
                 return None
             raise StructuredOutputError(str(exc), (path,)) from None
-    result = {"kind": kind, "title": field(lambda: _text(data.get("title", ""), "visual.title", minimum=0, maximum=30), 'visual.title'),
-              "caption": field(lambda: (_display_text if kind == 'comparison' else _text)(
-                  data.get("caption", ""), "visual.caption", minimum=0, maximum=80), 'visual.caption'),
+    result = {"kind": kind, "title": field(lambda: _display_text(data.get("title", ""), "visual.title", minimum=0, maximum=limits['title_chars']), 'visual.title'),
+              "caption": field(lambda: _display_text(
+                  data.get("caption", ""), "visual.caption", minimum=0, maximum=limits['caption_chars']), 'visual.caption'),
               "source_refs": field(lambda: _refs(data.get("source_refs"), source_ids, "visual.source_refs"), 'visual.source_refs')}
     if kind in {"architecture", "flow", "sequence"}:
+        def fail(message, *paths):
+            visual_errors.append(message)
+            visual_paths.update(paths)
+
         nodes, edges = data.get("nodes"), data.get("edges")
         if not isinstance(nodes, list) or not 2 <= len(nodes) <= 6:
             count = len(nodes) if isinstance(nodes, list) else '非数组'
             connections = len(edges) if isinstance(edges, list) else '非数组'
-            raise ValueError(f"visual.nodes 需要 2–6 个有意义的节点，当前 {count} 个节点、{connections} 条连线（连线最多 8 条）。"
+            fail(f"visual.nodes 需要 2–6 个有意义的节点，当前 {count} 个节点、{connections} 条连线（连线最多 8 条）。"
                              "请重构图示：参与实体作为节点，实体间的通道、消息或关系作为连线，"
-                             "不要为每条关系额外添加中间节点。名称、方向和含义须在连线标签或 caption 中完整保留。")
+                             "不要为每条关系额外添加中间节点。名称、方向和含义须在连线标签或 caption 中完整保留。", 'visual')
+        nodes = nodes if isinstance(nodes, list) else []
         if kind == "sequence" and len(nodes) > 4:
-            raise ValueError("sequence 最多 4 个参与者，复杂交互请拆页")
+            fail("sequence 最多 4 个参与者，复杂交互请拆页", 'visual')
         clean_nodes, ids = [], set()
-        for node in nodes:
+        for index, node in enumerate(nodes):
             if not isinstance(node, dict):
-                raise ValueError("visual.node 必须有 id/label")
-            node_id = _text(node.get("id"), "visual.node.id", maximum=40)
-            if not re.fullmatch(r'[A-Za-z][A-Za-z0-9_-]*', node_id) or node_id in ids:
-                raise ValueError("visual.node.id 需为唯一英文字母开头的标识符")
-            ids.add(node_id)
+                fail(f"visual.nodes[{index}] 必须有 id/label", 'visual')
+                continue
+            node_id = field(lambda: _text(node.get("id"), "visual.node.id", maximum=40), 'visual')
+            if node_id is not None:
+                if not re.fullmatch(r'[A-Za-z][A-Za-z0-9_-]*', node_id) or node_id in ids:
+                    fail(f"visual.nodes[{index}].id 需为唯一英文字母开头的标识符：{node_id}", 'visual')
+                ids.add(node_id)
             if kind == "sequence" and node.get("detail"):
-                raise ValueError("sequence 节点不放 detail，详细解释放 Notes")
-            clean_nodes.append({"id": node_id, "label": _text(node.get("label"), "visual.node.label", maximum=16),
-                                "detail": _text(node.get("detail", ""), "visual.node.detail", minimum=0, maximum=40)})
+                fail("sequence 节点不放 detail，详细解释放 Notes", 'visual')
+            clean_nodes.append({"id": node_id, "label": field(lambda: _display_text(
+                node.get("label"), f"visual.nodes[{index}].label", maximum=limits['node_label_chars']), 'visual'),
+                "detail": field(lambda: _display_text(node.get("detail", ""),
+                    f"visual.nodes[{index}].detail", minimum=0, maximum=limits['node_detail_chars']), 'visual')})
         if not isinstance(edges, list) or not 1 <= len(edges) <= 8:
             count = len(edges) if isinstance(edges, list) else '非数组'
-            raise ValueError(f"visual.edges 需要 1–8 条真实关系/交互，当前 {count} 条。"
+            fail(f"visual.edges 需要 1–8 条真实关系/交互，当前 {count} 条。"
                              "参与实体作为节点，通道或消息直接作为实体间的连线，避免用中间节点把一条关系拆成两条；"
-                             "名称、方向和含义须在连线标签或 caption 中完整保留，不能只画装饰方框。")
+                             "名称、方向和含义须在连线标签或 caption 中完整保留，不能只画装饰方框。", 'visual')
+        edges = edges if isinstance(edges, list) else []
         if kind == "sequence" and len(edges) > 6:
-            raise ValueError("sequence 最多 6 条交互，复杂交互请拆页")
-        clean_edges, edge_errors = [], []
+            fail("sequence 最多 6 条交互，复杂交互请拆页", 'visual')
+        clean_edges = []
         for index, edge in enumerate(edges):
-            if not isinstance(edge, dict) or edge.get("from") not in ids or edge.get("to") not in ids:
-                edge_errors.append(f"visual.edges[{index}] 的 from/to 必须引用已有节点 id")
+            if not isinstance(edge, dict):
+                fail(f"visual.edges[{index}] 必须是含 from/to/label 的对象", 'visual')
                 continue
-            if edge["from"] == edge["to"]:
-                edge_errors.append(f"visual.edges[{index}] 需要连接两个不同节点，不支持自环：{edge['from']}。"
+            if any(not isinstance(edge.get(key), str) or edge[key] not in ids for key in ('from', 'to')):
+                fail(f"visual.edges[{index}] 的 from/to 必须引用已有节点 id；"
+                     f"当前 from={edge.get('from')!r}, to={edge.get('to')!r}；"
+                     f"可用 id：{', '.join(sorted(ids))}", 'visual')
+            if isinstance(edge.get('from'), str) and edge.get('from') == edge.get('to'):
+                fail(f"visual.edges[{index}] 需要连接两个不同节点，不支持自环：{edge['from']}。"
                                    "保持稳定、等待或本地检查等内部行为不要伪装成双方消息；"
-                                   "将该行为及其条件完整保留到 caption 或简短 bullets，详细说明放 Notes；不要编造另一端或新增交互。")
+                                   "将该行为及其条件完整保留到 caption 或简短 bullets，详细说明放 Notes；不要编造另一端或新增交互。",
+                     'visual.edges', 'visual.caption')
             try:
-                label = _text(edge.get('label'), f'visual.edge.label（edges[{index}]）', maximum=24)
+                label = _display_text(edge.get('label'), f'visual.edge.label（edges[{index}]）', maximum=limits['edge_label_chars'])
             except ValueError as exc:
-                edge_errors.append(f"{exc}。连接标签最多 24 字符；精简动作标签，"
-                                   "将完整信号枚举、前提和解释移到 caption 或节点 detail（sequence 节点不放 detail），完整保留全部事实。")
+                fail(f"{exc}。连接标签最多 {limits['edge_label_chars']} 字符；精简动作标签，"
+                     "将完整信号枚举、前提和解释移到 caption 或节点 detail（sequence 节点不放 detail），完整保留全部事实。",
+                     'visual.edges', 'visual.caption')
                 continue
-            clean_edges.append({"from": edge["from"], "to": edge["to"],
+            clean_edges.append({"from": edge.get("from"), "to": edge.get("to"),
                                 "label": label})
-        if edge_errors:
-            raise StructuredOutputError('\n'.join(edge_errors), ('visual.edges', 'visual.caption'))
+        if visual_errors:
+            paths = {path for path in visual_paths if not any(path.startswith(parent + '.') for parent in visual_paths)}
+            raise StructuredOutputError('\n'.join(visual_errors), paths)
         result.update(nodes=clean_nodes, edges=clean_edges)
     elif kind == "comparison":
         columns = data.get("columns")
         if not isinstance(columns, list) or len(columns) != 2:
             raise ValueError("comparison visual 必须有两栏 columns")
-        result["columns"], column_errors, reflow = [], comparison_errors, 'visual.caption' in comparison_paths
+        result["columns"], column_errors, reflow = [], visual_errors, 'visual.caption' in visual_paths
         for index, column in enumerate(columns):
             if not isinstance(column, dict):
                 column_errors.append(f"visual.columns[{index}] 必须有 title/items")
                 continue
             clean_column = {}
             for key, check in (
-                ('title', lambda: _text(column.get('title'), f'visual.columns[{index}].title', maximum=16)),
+                ('title', lambda: _text(column.get('title'), f'visual.columns[{index}].title', maximum=limits['column_title_chars'])),
                 ('items', lambda: _texts(column.get('items'), f'visual.columns[{index}].items',
-                                        maximum=3, chars=28, display=True)),
+                                        maximum=3, chars=limits['column_item_chars'], display=True)),
             ):
                 try:
                     clean_column[key] = check()
@@ -269,9 +288,9 @@ def validate_visual(data: Any, source_ids: set[str], assets=None) -> dict[str, A
                         reflow = True
             result['columns'].append(clean_column)
         if column_errors:
-            guidance = (comparison_reflow_rules() if reflow else
-                        '对比栏标题最多 16 字符；精简标题，保持各栏项目中的事实、单位和限制。')
-            paths = comparison_paths | {'visual.columns'}
+            guidance = (comparison_reflow_rules(english_only) if reflow else
+                        f"对比栏标题最多 {limits['column_title_chars']} 字符；精简标题，保持各栏项目中的事实、单位和限制。")
+            paths = visual_paths | {'visual.columns'}
             if reflow:
                 paths.update(('visual.caption', 'bullets'))
             raise StructuredOutputError('\n'.join(column_errors) + '。' + guidance, paths)
@@ -286,7 +305,7 @@ def validate_visual(data: Any, source_ids: set[str], assets=None) -> dict[str, A
     return result
 
 
-def validate_template_content(slide: dict[str, Any], template: dict[str, Any] | None) -> dict[str, Any]:
+def validate_template_content(slide: dict[str, Any], template: dict[str, Any] | None, *, english_only=False) -> dict[str, Any]:
     """Reject oversize content before render, so the LLM can perform bounded repair."""
     if not template:
         return slide
@@ -309,8 +328,7 @@ def validate_template_content(slide: dict[str, Any], template: dict[str, Any] | 
 
     if slide["layout"] not in template.get("available_layouts", LAYOUTS):
         fail("layout 必须存在于模板 available_layouts 中", 'layout')
-    limits = dict(template.get("limits", {}))
-    limits.update(limits.get("layout_limits", {}).get(slide["layout"], {}))
+    limits = template_text_limits(slide['layout'], template, english_only)
     for field, key in (("title", "title_chars"), ("subtitle", "subtitle_chars")):
         maximum = limits.get(key)
         if maximum is not None and len(slide.get(field, "")) > maximum:
@@ -434,7 +452,7 @@ def _normalize_display_citations(data, source_ids):
 
 
 def validate_slide_content(data: dict[str, Any], source_ids: set[str], expected: dict[str, Any],
-                           assets=None, template=None) -> dict[str, Any]:
+                           assets=None, template=None, *, english_only=False) -> dict[str, Any]:
     data = fold_stray_columns(data, expected["layout"])
     data = _normalize_display_citations(data, source_ids)
     errors, repair_paths = [], set()
@@ -453,10 +471,10 @@ def validate_slide_content(data: dict[str, Any], source_ids: set[str], expected:
         repair_paths.update(('layout', 'slide_type'))
     refs = check(lambda: _refs(data.get("source_refs"), source_ids), [], ('source_refs',))
     raw_visual = data.get('visual')
-    visual = check(lambda: validate_visual(raw_visual, set(refs), assets), None, ('visual',)) if raw_visual is not None else None
+    visual = check(lambda: validate_visual(raw_visual, set(refs), assets, english_only=english_only), None, ('visual',)) if raw_visual is not None else None
     # Capacity does not depend on the diagram already passing validation.
     has_visual = isinstance(raw_visual, dict) and raw_visual.get('kind') not in (None, 'none')
-    capacity = page_text_limits(expected['layout'], raw_visual.get('kind') if isinstance(raw_visual, dict) else None, template)
+    capacity = page_text_limits(expected['layout'], raw_visual.get('kind') if isinstance(raw_visual, dict) else None, template, english_only)
     if has_visual and expected["layout"] != "content":
         errors.append("有图示或来源图片的页面使用 content 版式，封面/双栏/过渡保持原模板")
         repair_paths.add('visual')
@@ -478,8 +496,8 @@ def validate_slide_content(data: dict[str, Any], source_ids: set[str], expected:
                 errors.append("每个 column 必须有 title 和 bullets")
                 repair_paths.add('columns')
                 continue
-            clean_columns.append({"title": check(lambda: _text(column.get("title"), "column.title", maximum=60), '', ('columns',)),
-                                  "bullets": check(lambda: _texts(column.get("bullets"), "column.bullets", maximum=5, chars=150), [], ('columns',))})
+            clean_columns.append({"title": check(lambda: _text(column.get("title"), "column.title", maximum=display_capacity(60, english_only)), '', ('columns',)),
+                                  "bullets": check(lambda: _texts(column.get("bullets"), "column.bullets", maximum=5, chars=display_capacity(150, english_only)), [], ('columns',))})
     if expected["layout"] == "section" and data.get("subtitle"):
         errors.append("section 的 subtitle 必须为空，章节说明只放简短 bullets，避免模板内容互相覆盖")
         repair_paths.add('subtitle')
@@ -493,7 +511,7 @@ def validate_slide_content(data: dict[str, Any], source_ids: set[str], expected:
             "layout": expected["layout"], "slide_type": expected["slide_type"]}
     if visual is not None:
         result["visual"] = visual
-    check(lambda: validate_template_content(result, template), result, ('title', 'subtitle', 'bullets', 'columns'))
+    check(lambda: validate_template_content(result, template, english_only=english_only), result, ('title', 'subtitle', 'bullets', 'columns'))
     if errors:
         if (isinstance(raw_visual, dict) and raw_visual.get('kind') == 'image'
                 and repair_paths & {'bullets', 'visual.caption'}):
@@ -508,8 +526,8 @@ def validate_slide_content(data: dict[str, Any], source_ids: set[str], expected:
 
 
 def validate_slide(data: dict[str, Any], source_ids: set[str], expected: dict[str, Any],
-                   notes_min_chars: int = 60, assets=None) -> dict[str, Any]:
-    return {**validate_slide_content(data, source_ids, expected, assets),
+                   notes_min_chars: int = 60, assets=None, *, english_only=False) -> dict[str, Any]:
+    return {**validate_slide_content(data, source_ids, expected, assets, english_only=english_only),
             "notes": validate_notes(data.get("notes"), notes_min_chars)}
 
 
@@ -751,7 +769,7 @@ class Planner:
 
     def _checked_content(self, data, source_ids, expected, template):
         data = bind_planned_asset(data, expected, self.assets, template)
-        result = validate_slide_content(data, source_ids, expected, self.assets, template)
+        result = validate_slide_content(data, source_ids, expected, self.assets, template, english_only=self.english_only)
         if self.visuals == "off":
             if result.get("visual", {}).get("kind") not in (None, "none"):
                 raise ValueError("本次 visuals=off，请以完整文字和原模板表达内容，不输出 visual")
@@ -886,7 +904,7 @@ class Planner:
         figure = figure_image(slide, self.assets) if self.visuals == "auto" else None
         options = {"images": [figure["path"]]} if figure else {}
         bullet_count = None
-        limits = page_text_limits(slide['layout'], slide.get('visual_kind') if self.visuals == 'auto' else None, template)
+        limits = page_text_limits(slide['layout'], slide.get('visual_kind') if self.visuals == 'auto' else None, template, self.english_only)
 
         def validate(data):
             nonlocal bullet_count
@@ -914,7 +932,7 @@ class Planner:
         if self.english_only:
             language = 'en-US'
         sources = self._sources(sources)
-        content = validate_slide_content(slide, {source["id"] for source in sources}, slide, self.assets)
+        content = validate_slide_content(slide, {source["id"] for source in sources}, slide, self.assets, english_only=self.english_only)
         if self.english_only:
             validate_english_content(content)
         selected = [source for source in sources if source["id"] in content["source_refs"]]

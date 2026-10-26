@@ -11,7 +11,7 @@ from typing import Any
 
 from .skill_guidance import stage_guidance
 from .content_contract import (page_text_limits, comparison_reflow_rules, image_reflow_rules,
-                               OUTLINE_POINT_CHARS, OUTLINE_VISUAL_GOAL_CHARS)
+                               OUTLINE_POINT_CHARS, OUTLINE_VISUAL_GOAL_CHARS, visual_text_limits)
 from .outline_detail import OUTLINE_DETAILS, source_steps
 
 SYSTEM_PROMPT = """你是专业的演示文稿策划、技术编辑和口播稿作者。严格遵循用户任务和 JSON 输出约束。
@@ -104,23 +104,24 @@ def asset_catalog(assets, sources):
 
 
 def _english_visual_rules(assets, sources, *, outline=False):
-    contract = """Plan clear, source-grounded visuals with every visible word in English.
+    limits = visual_text_limits(True)
+    contract = f"""Plan clear, source-grounded visuals with every visible word in English.
 Use architecture for composition and connections, flow for ordered steps, sequence for interactions,
 and comparison for two objects compared on matching dimensions. Draw only relationships supported by the
 provided facts. Do not invent measurements, clock cycles, waveforms or missing links. Keep edge direction,
 negations, conditions, numerical precision and units intact. Layout is owned by the renderer.
-Visual pages use layout=content. Keep subtitle empty or within 26 characters. Architecture/flow/sequence/
-comparison pages have at most 2 supporting bullets of at most 40 characters each. Image pages have 2–4
-English reading points of at most 46 characters each. Stricter template limits still apply.
+Visual pages use layout=content. Keep subtitle empty or within 45 characters. Architecture/flow/sequence/
+comparison pages have at most 2 supporting bullets of at most {limits['visual_bullet_chars']} characters each. Image pages have 2–4
+English reading points of at most {limits['image_bullet_chars']} characters each. Effective English template limits still apply.
 Architecture/flow: 2–6 nodes and 1–8 edges. Sequence: 2–4 participants and 1–6 interactions, no node detail.
-Node ids are unique English identifiers; labels have at most 16 characters and details at most 40.
-Edges contain from/to ids and a label of at most 24 characters. Self-loops are unsupported. Place internal
+Node ids are unique English identifiers; labels have at most {limits['node_label_chars']} characters and details at most {limits['node_detail_chars']}.
+Edges contain from/to ids and a label of at most {limits['edge_label_chars']} characters. Self-loops are unsupported. Place internal
 waiting/checking behavior in caption, detail or bullets without inventing another participant.
-Comparison: exactly 2 columns, each with a title of at most 16 characters and 1–3 items of at most 28
+Comparison: exactly 2 columns, each with a title of at most {limits['column_title_chars']} characters and 1–3 items of at most {limits['column_item_chars']}
 characters each. Reflow additional complete facts into caption or supporting bullets while preserving
 both subjects and their conditions. Use concise English terms; do not translate terms into another language.
-All non-none visuals need source_refs drawn from the page's source_refs, plus kind, title (0–30 characters)
-and caption (0–80 characters). Image needs a registered asset_id, never a path or URL. An empty asset catalog
+All non-none visuals need source_refs drawn from the page's source_refs, plus kind, title (0–{limits['title_chars']} characters)
+and caption (0–{limits['caption_chars']} characters). Image needs a registered asset_id, never a path or URL. An empty asset catalog
 means image is unavailable: reconstruct supported relationships with editable native diagrams or English text.
 If facts do not justify a visual, choose none; never substitute decorative boxes for actual relationships.
 No HTML, SVG, Mermaid, Python, JavaScript or executable output.
@@ -136,7 +137,7 @@ No HTML, SVG, Mermaid, Python, JavaScript or executable output.
 
 
 def _english_slide_prompt(outline, slide, sources, *, audience, template, requirements, visuals, assets):
-    limits = page_text_limits(slide['layout'], slide.get('visual_kind') if visuals == 'auto' else None, template)
+    limits = page_text_limits(slide['layout'], slide.get('visual_kind') if visuals == 'auto' else None, template, english_only=True)
     units = [unit for unit in outline.get('learning_units', []) if unit['id'] in slide.get('learning_unit_ids', [])]
     sequence = [{key: item[key] for key in ('index', 'title', 'slide_type', 'content_points') if key in item}
                 for item in outline['slides']]
@@ -157,6 +158,8 @@ Assigned teaching units (reference data): {_json(units)}
 Template (reference data): {_json(template)}
 Effective text limits: {_json(limits)}
 All character limits count every English letter, space, digit and punctuation mark, not words.
+Use these effective English limits rather than the raw template's CJK-oriented character estimates.
+Aim below the maxima to leave space; actual font measurements, wrapping and diagram geometry must still fit.
 Preserve index, layout, slide_type and the planned visual_kind. Use only this page's permitted source_refs.
 Keep each independent fact and its conditions; write concise English display text and leave detailed
 explanations for the separately generated Notes. Do not truncate words or create unsupported abbreviations.

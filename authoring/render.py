@@ -29,9 +29,10 @@ from .templates import (BUILTIN_TEMPLATES, content_shapes, inspect_template,
                         is_xhs_template, open_template, select_exemplar)
 from .text_metrics import TextMeasure, missing_fonts, shape_measure
 from .visuals import draw_visual, validate_visual
+from .content_contract import visual_text_limits
 
 
-def _normalize(slides, assets=None):
+def _normalize(slides, assets=None, *, english_only=False):
     if isinstance(slides, dict):
         slides = slides.get("slides", [])
     result = []
@@ -59,11 +60,13 @@ def _normalize(slides, assets=None):
         refs = item.get("source_refs") or []
         if not isinstance(refs, list) or not all(isinstance(v, str) for v in refs):
             raise ValueError(f"第 {index} 页 source_refs 必须是文本数组")
-        visual = validate_visual(item.get("visual"), assets)
+        visual = validate_visual(item.get("visual"), assets, english_only=english_only)
         if visual and role != "content":
             raise ValueError(f"第 {index} 页图示应使用 content 版式")
         image_page = bool(visual) and visual["kind"] == "image"
         most, longest = (4, 46) if image_page else (2, 40)
+        if english_only:
+            longest = visual_text_limits(True)['image_bullet_chars' if image_page else 'visual_bullet_chars']
         if visual and (len(bullets) > most or any(len(b) > longest for b in bullets)):
             raise ValueError(f"第 {index} 页图示页正文最多 {most} 条，每条最多 {longest} 字，详细解释保留在 Notes")
         if role == "section":
@@ -440,8 +443,8 @@ def _blocks(item, index, theme, assets=None):
     return blocks
 
 
-def build_svg_project(slides, build, template=None, assets=None):
-    slides = _normalize(slides, assets or {})
+def build_svg_project(slides, build, template=None, assets=None, *, english_only=False):
+    slides = _normalize(slides, assets or {}, english_only=english_only)
     theme = str(template or "clean")
     if theme not in BUILTIN_TEMPLATES:
         raise ValueError("SVG 导出仅接受内置 clean / dark 模板；PPTX/POTX 使用原生模板路线")
@@ -472,7 +475,7 @@ def build_svg_project(slides, build, template=None, assets=None):
         parts.append("</svg>")
         stem = f"{index:03d}_slide"
         (svg_dir / f"{stem}.svg").write_text("\n".join(parts), encoding="utf-8")
-        (notes_dir / f"{stem}.md").write_text(_notes(item), encoding="utf-8")
+        (notes_dir / f"{stem}.md").write_text(_notes(item, english_only=english_only), encoding="utf-8")
     return build
 
 
@@ -520,7 +523,7 @@ def validate_page_layout(item, template=None, assets=None, *, english_only=False
     if not candidate.get("notes"):
         candidate["notes"] = 'Internal layout validation.' if english_only else '内部布局校验，不保存。'
     assets = assets or {}
-    slides = _normalize([candidate], assets)
+    slides = _normalize([candidate], assets, english_only=english_only)
     if template is not None and str(template) not in BUILTIN_TEMPLATES:
         deck = _build_template(slides, template, assets)
     else:
@@ -529,7 +532,7 @@ def validate_page_layout(item, template=None, assets=None, *, english_only=False
         _prepare_english_deck(deck, slides, template, slides[0]['title'], verified_english_images)
 
 
-def _master_export(slides, output, template, master_root, build, assets=None):
+def _master_export(slides, output, template, master_root, build, assets=None, *, english_only=False):
     from ppt_master_bridge import export_command
     script_dir = Path(master_root).resolve() / "skills/ppt-master/scripts"
     for name in ("attribution_guard.py", "svg_quality_checker.py", "svg_to_pptx.py"):
@@ -537,7 +540,7 @@ def _master_export(slides, output, template, master_root, build, assets=None):
             raise ValueError(f"PPT Master 目录缺少脚本: {script_dir / name}")
     env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1", PYTHONIOENCODING="utf-8")
     subprocess.run([sys.executable, str(script_dir / "attribution_guard.py")], check=True, timeout=60, env=env)
-    project = build_svg_project(slides, build, template, assets)
+    project = build_svg_project(slides, build, template, assets, english_only=english_only)
     subprocess.run([sys.executable, str(script_dir / "svg_quality_checker.py"), str(project),
                     "--quick-generate", "--canonical-authoring", "--stage", "final", "--json"],
                    check=True, timeout=1800, env=env)
@@ -655,7 +658,7 @@ def render_deck(slides, output, *, template=None, master_root=None, build=None, 
     """
     notify = progress or (lambda message: None)
     assets = assets or {}
-    slides = _normalize(slides, assets)
+    slides = _normalize(slides, assets, english_only=english_only)
     document_title = slides[0]["title"] if document_title is None else document_title
     if not isinstance(document_title, str) or not document_title.strip():
         raise ValueError("PPT 文档标题必须是非空文本")
@@ -672,7 +675,7 @@ def render_deck(slides, output, *, template=None, master_root=None, build=None, 
             _render_template(slides, temporary, template, assets)
         elif master_root:
             _master_export(slides, temporary, str(template or "clean"), master_root,
-                           Path(build) if build else Path(tmp) / "master-project", assets)
+                           Path(build) if build else Path(tmp) / "master-project", assets, english_only=english_only)
         else:
             _render_builtin(slides, temporary, str(template or "clean"), assets)
         deck = Presentation(temporary)

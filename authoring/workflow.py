@@ -692,7 +692,8 @@ def run_workflow(sources, output=None, *, template, landppt_root=None,
             content = None
             if content_cache.get(str(index)) in (slide_key, content_key) and path.is_file():
                 try:
-                    content = validate_template_content(validate_slide_content(_read_json(path), source_ids, expected, assets=asset_records), metadata)
+                    content = validate_template_content(validate_slide_content(_read_json(path), source_ids, expected,
+                        assets=asset_records, english_only=english_only), metadata, english_only=english_only)
                     content_fits(content)
                     if content_cache[str(index)] != content_key:
                         content_cache[str(index)] = content_key
@@ -705,7 +706,8 @@ def run_workflow(sources, output=None, *, template, landppt_root=None,
                     slide_cache.get(str(index)) == slide_key and legacy_path.is_file()):
                 try:
                     content = validate_template_content(validate_slide_content(
-                        _read_json(legacy_path), source_ids, expected, assets=asset_records), metadata)
+                        _read_json(legacy_path), source_ids, expected, assets=asset_records,
+                        english_only=english_only), metadata, english_only=english_only)
                     content_fits(content)
                     _write_json(path, content)
                     content_cache[str(index)] = content_key
@@ -720,7 +722,8 @@ def run_workflow(sources, output=None, *, template, landppt_root=None,
                                       rejected_dir=work / 'rejected', **english_planner_options)
                 content = planner.generate_slide_content(outline, expected, source_chunks, audience=audience,
                     language=language, template=metadata, requirements=requirements)
-                content = validate_template_content(validate_slide_content(content, source_ids, expected, assets=asset_records), metadata)
+                content = validate_template_content(validate_slide_content(content, source_ids, expected,
+                    assets=asset_records, english_only=english_only), metadata, english_only=english_only)
                 content_fits(content)
                 _write_json(path, content)
                 content_cache[str(index)] = content_key
@@ -742,7 +745,8 @@ def run_workflow(sources, output=None, *, template, landppt_root=None,
             if slide_cache.get(str(index)) == page_key and path.is_file():
                 try:
                     item = validate_template_content(validate_slide(_read_json(path), source_ids, expected,
-                                                     _notes_minimum(notes_words, expected), assets=asset_records), metadata)
+                                                     _notes_minimum(notes_words, expected), assets=asset_records,
+                                                     english_only=english_only), metadata, english_only=english_only)
                     content_fits(item)
                     if english_only:
                         validate_english_notes(item['notes'], item, notes_words)
@@ -760,7 +764,8 @@ def run_workflow(sources, output=None, *, template, landppt_root=None,
                     previous_slide=previous_slide, next_slide=next_slide, previous_notes=previous_notes)
                 item = {**contents[position], 'notes': notes}
                 item = validate_template_content(validate_slide(item, source_ids, expected,
-                                                 _notes_minimum(notes_words, expected), assets=asset_records), metadata)
+                                                 _notes_minimum(notes_words, expected), assets=asset_records,
+                                                 english_only=english_only), metadata, english_only=english_only)
                 content_fits(item)
                 if english_only:
                     validate_english_notes(item['notes'], item, notes_words)

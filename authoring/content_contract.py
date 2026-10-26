@@ -6,6 +6,33 @@ OUTLINE_POINT_CHARS = 500
 OUTLINE_VISUAL_GOAL_CHARS = 500
 
 
+def display_capacity(characters, english_only=False):
+    """Latin text typically occupies less width than the CJK-sized estimates.
+
+    These are bounded authoring estimates; the renderer still measures actual
+    fonts, wrapping and available geometry before accepting or exporting a page.
+    """
+    return characters * 7 // 4 if english_only else characters
+
+
+def visual_text_limits(english_only=False):
+    return {name: display_capacity(value, english_only) for name, value in {
+        'title_chars': 30, 'caption_chars': 80, 'node_label_chars': 16,
+        'node_detail_chars': 40, 'edge_label_chars': 24,
+        'column_title_chars': 16, 'column_item_chars': 28,
+        'visual_bullet_chars': 40, 'image_bullet_chars': 46,
+    }.items()}
+
+
+def template_text_limits(layout, template=None, english_only=False):
+    limits = dict((template or {}).get('limits', {}))
+    limits.update(limits.get('layout_limits', {}).get(layout, {}))
+    if 'bullet_chars_total' not in limits and f'{layout}_bullet_chars_total' in limits:
+        limits['bullet_chars_total'] = limits[f'{layout}_bullet_chars_total']
+    return {key: display_capacity(value, english_only) if '_chars' in key and isinstance(value, int)
+            else value for key, value in limits.items()}
+
+
 def image_reflow_rules(limits):
     return (
         f"image 页 bullets 最多 {limits['max_bullets']} 条、每条最多 {limits['bullet_chars']} 字符，"
@@ -18,7 +45,15 @@ def image_reflow_rules(limits):
     )
 
 
-def comparison_reflow_rules():
+def comparison_reflow_rules(english_only=False):
+    if english_only:
+        limits = visual_text_limits(True)
+        return (f"comparison needs exactly two columns, each with 1-3 items of at most {limits['column_item_chars']} characters. "
+                f"Column titles have at most {limits['column_title_chars']} characters. "
+                f"Reflow complete facts into the caption (up to {limits['caption_chars']} characters) or "
+                f"at most two supporting bullets (each up to {limits['visual_bullet_chars']} characters). "
+                "Preserve both subjects, every independent fact, condition, number and unit. "
+                "Keep all text in English; use concise whole words and do not invent abbreviations.")
     return (
         'comparison 的 visual.columns 恰好两栏，每栏 items 为 1–3 条、每条最多 28 字符，'
         '栏标题最多 16 字符；凝练时建议每条控制在 22 字符内预留余量。'
@@ -36,11 +71,8 @@ def comparison_reflow_rules():
     )
 
 
-def page_text_limits(layout, visual_kind, template=None):
-    limits = dict((template or {}).get('limits', {}))
-    limits.update(limits.get('layout_limits', {}).get(layout, {}))
-    if 'bullet_chars_total' not in limits and f'{layout}_bullet_chars_total' in limits:
-        limits['bullet_chars_total'] = limits[f'{layout}_bullet_chars_total']
+def page_text_limits(layout, visual_kind, template=None, english_only=False):
+    limits = template_text_limits(layout, template)
     illustrated = visual_kind not in (None, 'none')
     # An image page pairs the picture with a side/bottom explanation panel.
     bullets, chars = (4, 46) if visual_kind == 'image' else (2, 40) if illustrated else (6, 180)
@@ -49,6 +81,9 @@ def page_text_limits(layout, visual_kind, template=None):
     limits['min_bullets'] = 0 if illustrated or layout in {'cover', 'section', 'closing', 'two_column'} else 1
     limits['max_bullets'] = min(bullets, limits.get('max_bullets', 6))
     limits['bullet_chars'] = min(chars, limits.get('bullet_chars', 180))
+    if english_only:
+        limits = {key: display_capacity(value, True) if '_chars' in key and isinstance(value, int)
+                  else value for key, value in limits.items()}
     return limits
 
 

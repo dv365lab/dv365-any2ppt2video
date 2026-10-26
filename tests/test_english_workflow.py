@@ -138,6 +138,26 @@ class EnglishWorkflowTests(unittest.TestCase):
         self.assertEqual(json.loads(path.read_text(encoding='utf-8'))['notes'],
                          self.english_notes(None, {'index': 1}, []))
 
+    def test_fitting_long_english_visual_caption_survives_generation_notes_and_cache(self):
+        self.configure_english()
+        caption = 'Five masters in six slots: M0 wins highest-priority slot; M1 holds two slots; one slot unassigned.'
+        def content(outline, page, sources, **kwargs):
+            result = self.english_content(outline, page, sources, **kwargs)
+            result.update(bullets=[], visual={'kind': 'architecture', 'title': 'Reset path',
+                'caption': caption, 'source_refs': page['source_refs'],
+                'nodes': [{'id': 'm', 'label': 'Master'}, {'id': 's', 'label': 'Slave'}],
+                'edges': [{'from': 'm', 'to': 's', 'label': 'Request'}]})
+            return result
+        self.planner.return_value.generate_slide_content.side_effect = content
+        result = run_workflow([self.source], self.output, **self.options, english_only=True)
+        path = Path(result['work_dir']) / 'slides/001.json'
+        self.assertEqual(json.loads(path.read_text(encoding='utf-8'))['visual']['caption'], caption)
+        content_calls = self.planner.return_value.generate_slide_content.call_count
+        notes_calls = self.planner.return_value.generate_notes.call_count
+        run_workflow([self.source], self.output, **self.options, english_only=True)
+        self.assertEqual(self.planner.return_value.generate_slide_content.call_count, content_calls)
+        self.assertEqual(self.planner.return_value.generate_notes.call_count, notes_calls)
+
     def test_figure_text_remains_evidence_without_reusing_original_image(self):
         self.configure_english()
         figure = {'id': 'figure1', 'path': str(self.root / 'figure.png'), 'sha256': 'fixture',

@@ -15,6 +15,7 @@ from pptx.enum.shapes import MSO_CONNECTOR, MSO_SHAPE
 from pptx.enum.text import PP_ALIGN, MSO_ANCHOR
 from pptx.oxml.xmlchemy import OxmlElement
 from pptx.util import Inches, Pt
+from .content_contract import visual_text_limits
 
 
 KINDS = ("architecture", "flow", "sequence", "comparison", "image", "none")
@@ -34,19 +35,20 @@ def _text(value, label, maximum, *, empty=True):
     return value.strip()
 
 
-def validate_visual(value, assets=None):
+def validate_visual(value, assets=None, *, english_only=False):
     if value is None:
         return None
     if not isinstance(value, dict) or value.get("kind") not in KINDS:
         raise ValueError("图示 visual.kind 不受支持")
     kind = value["kind"]
+    limits = visual_text_limits(english_only)
     if kind == "none":
         return None
     refs = value.get("source_refs")
     if not isinstance(refs, list) or not refs or not all(isinstance(v, str) and v.strip() for v in refs):
         raise ValueError("图示必须提供 source_refs，以便核对资料依据")
-    result = {"kind": kind, "title": _text(value.get("title", ""), "title", 40),
-              "caption": _text(value.get("caption", ""), "caption", 80), "source_refs": list(dict.fromkeys(refs))}
+    result = {"kind": kind, "title": _text(value.get("title", ""), "title", limits['title_chars'] if english_only else 40),
+              "caption": _text(value.get("caption", ""), "caption", limits['caption_chars']), "source_refs": list(dict.fromkeys(refs))}
     if kind == "image":
         key = _text(value.get("asset_id"), "asset_id", 150, empty=False)
         if assets is not None:
@@ -65,8 +67,8 @@ def validate_visual(value, assets=None):
         for column in columns:
             if not isinstance(column, dict) or not isinstance(column.get("items"), list) or not 1 <= len(column["items"]) <= 3:
                 raise ValueError("对比图每栏需要 1–3 条 items")
-            result["columns"].append({"title": _text(column.get("title"), "column.title", 16, empty=False),
-                                       "items": [_text(t, "column.items", 28, empty=False) for t in column["items"]]})
+            result["columns"].append({"title": _text(column.get("title"), "column.title", limits['column_title_chars'], empty=False),
+                                       "items": [_text(t, "column.items", limits['column_item_chars'], empty=False) for t in column["items"]]})
     else:
         nodes, edges = value.get("nodes"), value.get("edges")
         maximum = 4 if kind == "sequence" else 6
@@ -83,15 +85,15 @@ def validate_visual(value, assets=None):
             if not re.fullmatch(r"[A-Za-z0-9_-]+", identifier) or identifier in identifiers:
                 raise ValueError("图示节点 id 必须唯一且仅含英文字母、数字、下划线、短横线")
             identifiers.add(identifier)
-            result["nodes"].append({"id": identifier, "label": _text(node.get("label"), "node.label", 16, empty=False),
-                                     "detail": _text(node.get("detail", ""), "node.detail", 40)})
+            result["nodes"].append({"id": identifier, "label": _text(node.get("label"), "node.label", limits['node_label_chars'], empty=False),
+                                     "detail": _text(node.get("detail", ""), "node.detail", limits['node_detail_chars'])})
         result["edges"] = []
         for edge in edges:
             if not isinstance(edge, dict) or edge.get("from") not in identifiers or edge.get("to") not in identifiers:
                 raise ValueError("图示连接引用了不存在的节点")
             if edge["from"] == edge["to"]:
                 raise ValueError("图示暂不支持节点自环，请在 Notes 解释该内部行为")
-            result["edges"].append({"from": edge["from"], "to": edge["to"], "label": _text(edge.get("label", ""), "edge.label", 24)})
+            result["edges"].append({"from": edge["from"], "to": edge["to"], "label": _text(edge.get("label", ""), "edge.label", limits['edge_label_chars'])})
     return result
 
 
