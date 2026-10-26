@@ -126,6 +126,11 @@ def _lines(text, width, size):
     return lines
 
 
+def caption_height_inches(text, width):
+    """The exact caption reservation used by both placement and drawing."""
+    return max(.3, len(_lines(text, width - .12, 11.5)) * 11.5 * 1.19 / 72 + .08) if text else 0
+
+
 def _shape_text(shape, text, *, size=15, color="2B2F36", bold=False, center=False,
                 line_height_factor=1.19, vertical_margin=.035):
     frame = shape.text_frame
@@ -455,9 +460,7 @@ def _draw_visual(slide, visual, box, assets=None, *, route_branches=False, snake
         path = asset_path(visual, assets)
         with Image.open(path) as image:
             iw, ih = image.size
-        caption_height = 0
-        if visual.get("caption"):
-            caption_height = max(.3, len(_lines(visual["caption"], w - .12, 11.5)) * 11.5 * 1.19 / 72 + .08)
+        caption_height = caption_height_inches(visual.get('caption', ''), w)
         room = h - (caption_height + .07 if caption_height else 0)
         if room < .8:
             raise ValueError("图示标题或说明占用过多空间，请精简说明或拆分页，完整内容保留在 Notes")
@@ -472,7 +475,7 @@ def _draw_visual(slide, visual, box, assets=None, *, route_branches=False, snake
                      center=True)
         return
     if visual.get("caption"):
-        caption_height = max(.3, len(_lines(visual["caption"], w - .12, 11.5)) * 11.5 * 1.19 / 72 + .08)
+        caption_height = caption_height_inches(visual['caption'], w)
         _textbox(slide, visual["caption"], (x, y + h - caption_height, w, caption_height), size=11.5, color="5A6270")
         h -= caption_height + .07
     if h < .8:

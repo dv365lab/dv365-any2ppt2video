@@ -270,7 +270,12 @@ def collect_assets(documents, output_dir, *, max_assets=200, pdf_figures=False):
         path = Path(document.path).resolve()
         try:
             suffix = path.suffix.lower()
-            if suffix in ('.txt', '.md'):
+            rendered_pdf = document.metadata.get('rendered_pdf_path')
+            if rendered_pdf:
+                # English Office ingestion keeps the original source path and
+                # page provenance while exposing its read-only PDF rendering.
+                pdf_images(document, Path(rendered_pdf))
+            elif suffix in ('.txt', '.md'):
                 local_images(document)
             elif suffix in ('.pptx', '.potx'):
                 office_slides(document, path)

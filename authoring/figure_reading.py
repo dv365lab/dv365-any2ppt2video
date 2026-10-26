@@ -487,7 +487,7 @@ def read_figures(documents, assets, client, *, cache_dir, output_dir, progress=N
     return kept
 
 
-def assign_figure_pages(outline, assets, *, allow_insert=True):
+def assign_figure_pages(outline, assets, *, allow_insert=True, language='zh-CN'):
     """Show each read figure wherever it is being explained (inserting a page when needed).
 
     A content page grounded in a figure's reading displays that figure, so a
@@ -501,6 +501,7 @@ def assign_figure_pages(outline, assets, *, allow_insert=True):
     slides = result['slides']
     known = {record['id'] for record in assets}
     by_chunk = {record['figure']['chunk_id']: record for record in figures}
+    english = str(language).lower().startswith('en')
     for page in slides:
         if page.get('asset_id') and page['asset_id'] not in known:
             page.pop('asset_id')
@@ -508,8 +509,9 @@ def assign_figure_pages(outline, assets, *, allow_insert=True):
     def show(page, record):
         if record['figure']['chunk_id'] not in page['source_refs']:
             page['source_refs'].append(record['figure']['chunk_id'])
-        page.update(layout='content', visual_kind='image', asset_id=record['id'],
-                    visual_goal=('展示原资料结构图「' + (record['figure'].get('title') or '结构图') + '」，配合中文要点读图')[:160])
+        goal = ('Show the complete original source figure with English reading points.' if english else
+                ('展示原资料结构图「' + (record['figure'].get('title') or '结构图') + '」，配合中文要点读图')[:160])
+        page.update(layout='content', visual_kind='image', asset_id=record['id'], visual_goal=goal)
 
     shown = {page['asset_id'] for page in slides if page.get('asset_id')}
     for page in slides:
@@ -534,8 +536,8 @@ def assign_figure_pages(outline, assets, *, allow_insert=True):
                         content_positions[-1] + 1 if content_positions else len(slides))
             neighbour = next((slides[i] for i in list(range(position - 1, -1, -1)) + list(range(position, len(slides)))
                               if slides[i]['slide_type'] == 'content'), None)
-            target = {'index': 0, 'title': record['figure'].get('title') or '原资料结构图',
-                      'content_points': [record.get('caption') or '展示并解读原资料结构图'],
+            target = {'index': 0, 'title': record['figure'].get('title') or ('Source Figure' if english else '原资料结构图'),
+                      'content_points': [record.get('caption') or ('Explain the complete source figure.' if english else '展示并解读原资料结构图')],
                       'layout': 'content', 'slide_type': 'content', 'source_refs': []}
             if neighbour is not None and 'learning_unit_ids' in neighbour:
                 target['learning_unit_ids'] = list(neighbour['learning_unit_ids'])

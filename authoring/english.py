@@ -4,7 +4,7 @@ import unicodedata
 
 from .llm import StructuredOutputError
 
-ENGLISH_MODE_VERSION = 1
+ENGLISH_MODE_VERSION = 2
 _MATH_LETTERS = set('αβγδεθλμπρστφχωΔΘΛΠΣΦΨΩ')
 _CJK_PUNCTUATION = set('、。；：！？（）【】《》「」『』')
 
@@ -54,10 +54,9 @@ def validate_english_content(data):
         for bullet in column.get('bullets', []):
             check(bullet, f'columns[{index}].bullets', 'columns')
     visual = data.get('visual') or {}
-    if visual.get('kind') == 'image':
-        errors.append('English-only mode requires editable English diagrams or text. '
-                      'Do not embed source images; express their supported information in English.')
-        paths.add('visual')
+    # Original source-image pixels may retain their source language. The image
+    # whitelist/provenance is checked by planning/rendering; all new text below
+    # (including its caption) still has to be English.
     for field in ('title', 'caption'):
         check(visual.get(field), 'visual.' + field)
     for collection, fields in (('nodes', ('label', 'detail')), ('edges', ('label',)),

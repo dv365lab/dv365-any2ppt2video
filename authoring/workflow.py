@@ -413,17 +413,42 @@ def run_workflow(sources, output=None, *, template, landppt_root=None,
 
     # Read source material fully before generation. Scanned pages trigger local OCR.
     emit('读取资料：提取正文、表格、页码与原始 Notes')
+    source_options = {}
+    office_formats = {'.pptx', '.potx', '.docx', '.doc', '.word'}
+    if english_only and visuals == 'auto' and any(path.suffix.lower() in office_formats for path in source_paths):
+        from .office_sources import extract_office_source
+        from .sources import extract_source
+        def read_with_office_figures(path, **options):
+            if Path(path).suffix.lower() in office_formats:
+                return extract_office_source(path, work / 'office_sources',
+                    max_chunk_chars=options['max_chunk_chars'], ocr=options['ocr'],
+                    tessdata=options['tessdata'], progress=emit)
+            return extract_source(path, **options)
+        source_options['source_reader'] = read_with_office_figures
     documents = extract_sources(source_paths, ocr=ocr, tessdata=tessdata,
                                 max_chunk_chars=min(6000, max_source_chars // 2),
-                                collapse_builds=visuals == 'auto')
+                                collapse_builds=visuals == 'auto', **source_options)
     asset_records = collect_assets(documents, work / 'assets', pdf_figures=True) if visuals == 'auto' else []
     if figure_records(asset_records):
-        emit(f'检测到 {len(figure_records(asset_records))} 张 PDF 结构图，使用视觉模型逐张读图')
+        kind = '来源' if english_only else 'PDF'
+        emit(f'检测到 {len(figure_records(asset_records))} 张{kind}结构图，使用视觉模型逐张读图')
         asset_records = read_figures(documents, asset_records, LLMClient(configs['slide_generation'], progress=emit),
                                      cache_dir=work / 'figure_readings', output_dir=work / 'assets', progress=emit,
                                      language='中文' if language.lower().startswith('zh') else language,
                                      model_identity=public_configs['slide_generation'])
-    generation_assets = [] if english_only else asset_records
+    if english_only:
+        # A graphics-only Office page needs a successful vision handoff; it
+        # must not disappear when the later text-source filter drops empties.
+        explained = {ref for asset in asset_records if isinstance(asset.get('figure'), dict)
+                     and asset['figure'].get('chunk_id') for ref in asset.get('source_refs', [])}
+        for document in documents:
+            if document.metadata.get('rendered_pdf_path'):
+                unread = [section.locator for section in document.sections
+                          if not section.text.strip() and section.id not in explained]
+                if unread:
+                    raise ValueError(f'{document.title} 的纯图形页面尚未完整读图：' + '、'.join(unread) +
+                                     '；已保留原页图，请检查视觉模型后继续，不能跳过这些页面生成。')
+    generation_assets = asset_records
     asset_registry = {asset['id']: asset for asset in generation_assets}
     def content_fits(item):
         if english_only:
@@ -434,8 +459,8 @@ def run_workflow(sources, output=None, *, template, landppt_root=None,
                       'path': document.path, 'locator': chunk.locator, 'asset_ids': chunk.asset_ids}
                      for document in documents for chunk in document.sections if chunk.text.strip()]
     if english_only:
-        # The English diagram and narration still need the verified cell-level
-        # facts, even though raw source images are excluded from the output.
+        # The English explanations and narration need the verified cell-level
+        # facts as well as the complete source image.
         figure_facts = {asset['figure']['chunk_id']: asset['figure'] for asset in asset_records
                         if isinstance(asset.get('figure'), dict) and asset['figure'].get('chunk_id')}
         for source in source_chunks:
@@ -570,13 +595,6 @@ def run_workflow(sources, output=None, *, template, landppt_root=None,
                                                checkpoint_ready=save_outline_progress)
             outline = validate_outline(outline, source_ids, slide_count, metadata)
         if english_only:
-            # The source figure's verified reading remains in source_chunks.
-            # Raster labels cannot be made editable/English by changing a caption.
-            outline = {**outline, 'slides': [
-                {**{key: value for key, value in page.items() if key != 'asset_id'},
-                 'visual_kind': 'none', 'visual_goal': 'Explain the source figure in editable English text.'}
-                if page.get('visual_kind') == 'image' or page.get('asset_id') else page
-                for page in outline['slides']]}
             needs_title_translation = bool(english_text_errors(outline['title'], 'title'))
             if not needs_title_translation:
                 try:
@@ -608,9 +626,11 @@ def run_workflow(sources, output=None, *, template, landppt_root=None,
                         json.dumps(outline['title'], ensure_ascii=False), english_title)
                     cache['english_title'] = {'identity': title_identity, **title}
                 outline = {**outline, 'title': title['title']}
-        if not english_only and imported_outline is None and figure_records(asset_records):
+        if (imported_outline is None or english_only) and figure_records(asset_records):
             # Every original structural figure gets its own explained page.
-            outline = validate_outline(assign_figure_pages(outline, asset_records, allow_insert=slide_count is None),
+            outline = validate_outline(assign_figure_pages(outline, asset_records,
+                                       allow_insert=slide_count is None and imported_outline is None,
+                                       **({'language': 'en-US'} if english_only else {})),
                                        source_ids, slide_count, metadata)
             shown = [page['asset_id'] for page in outline['slides'] if page.get('asset_id')]
             emit(f'原资料结构图：{len(set(shown))} 张，已分配到 {len(shown)} 个讲解页展示')

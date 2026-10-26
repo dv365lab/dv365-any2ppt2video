@@ -472,11 +472,11 @@ def extract_source(path: str | Path, *, source_id: str | None = None,
     return document
 
 
-def extract_sources(paths: Iterable[str | Path], **kwargs) -> list[SourceDocument]:
+def extract_sources(paths: Iterable[str | Path], *, source_reader=None, **kwargs) -> list[SourceDocument]:
     """Keep input order; duplicate input files are retained with unambiguous IDs."""
     documents, seen = [], set()
     for path in paths:
-        document = extract_source(path, **kwargs)
+        document = (source_reader or extract_source)(path, **kwargs)
         if document.id in seen:
             base_id, count = document.id, 2
             while f'{base_id}_{count}' in seen:

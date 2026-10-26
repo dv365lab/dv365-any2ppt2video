@@ -28,7 +28,7 @@ from pptx.util import Inches, Pt
 from .templates import (BUILTIN_TEMPLATES, content_shapes, inspect_template,
                         is_xhs_template, open_template, select_exemplar)
 from .text_metrics import TextMeasure, missing_fonts, shape_measure
-from .visuals import draw_visual, validate_visual
+from .visuals import caption_height_inches, draw_visual, validate_visual
 from .content_contract import visual_text_limits
 
 
@@ -86,7 +86,7 @@ def _image_size(visual, assets):
         return image.size
 
 
-def split_image_region(region, size, bullets, *, side_width, stack_height, gap):
+def split_image_region(region, size, bullets, *, side_width, stack_height, gap, caption='', units_per_inch=1):
     """Place a source picture and its explanation inside one body region.
 
     Returns (picture_box, text_box, arrangement). The explanation goes beside
@@ -101,20 +101,25 @@ def split_image_region(region, size, bullets, *, side_width, stack_height, gap):
     below = (x, y, w, h - stack_height - gap)
 
     def scale(box):
-        return min(box[2] / iw, box[3] / ih) if box[2] > 0 and box[3] > 0 else 0
+        height = box[3]
+        if caption and box[2] > 0:
+            height -= (caption_height_inches(caption, box[2] / units_per_inch) + .07) * units_per_inch
+        return min(box[2] / iw, height / ih) if box[2] > 0 and height > 0 else 0
     if scale(beside) >= scale(below):
         return beside, (x + w - side_width, y, side_width, h), "side"
     return below, (x, y + h - stack_height, w, stack_height), "stack"
 
 
-def _image_layout(item, region, assets, *, side_width, line_height, gap, padding=.12):
+def _image_layout(item, region, assets, *, side_width, line_height, gap, padding=.12,
+                  english_only=False, units_per_inch=1):
     """Split layout for a picture page with explanation bullets, else None."""
     visual = item.get("visual")
     if not visual or visual["kind"] != "image" or not item["bullets"]:
         return None
     stack_height = min(region[3] * .42, padding + line_height * len(item["bullets"]))
     picture, text, arrangement = split_image_region(region, _image_size(visual, assets), item["bullets"],
-                                                    side_width=side_width, stack_height=stack_height, gap=gap)
+        side_width=side_width, stack_height=stack_height, gap=gap,
+        caption=visual.get('caption', '') if english_only else '', units_per_inch=units_per_inch)
     # The slide title already names the page; keep the figure's own caption only.
     return dict(visual, title=""), picture, text, arrangement
 
@@ -323,7 +328,7 @@ def _fill_placeholders(slide, item, index):
             _set_text(shape, content, label=f"第 {index} 页正文")
 
 
-def _build_template(slides, template, assets=None):
+def _build_template(slides, template, assets=None, *, english_only=False):
     inspect_template(template)
     deck = open_template(template)
     xhs = is_xhs_template(deck)
@@ -335,7 +340,8 @@ def _build_template(slides, template, assets=None):
         split = None
         if xhs and item.get("visual"):
             top = 1.72 if item["subtitle"] else 1.28
-            split = _image_layout(item, (.55, top, 8.9, 5.12 - top), assets, side_width=3.1, line_height=.3, gap=.22)
+            split = _image_layout(item, (.55, top, 8.9, 5.12 - top), assets, side_width=3.1,
+                                  line_height=.3, gap=.22, english_only=english_only)
         if xhs:
             _fill_xhs(page, item, index, split)
         else:
@@ -349,7 +355,8 @@ def _build_template(slides, template, assets=None):
             else:
                 body = next(s for s in page.placeholders if s.placeholder_format.type in {PP_PLACEHOLDER.BODY, PP_PLACEHOLDER.OBJECT, PP_PLACEHOLDER.SUBTITLE})
                 x, y, w, h = (getattr(body, prop) / 914400 for prop in ("left", "top", "width", "height"))
-                split = _image_layout(item, (x, y, w, h), assets, side_width=max(2.6, w * .34), line_height=.3, gap=.22)
+                split = _image_layout(item, (x, y, w, h), assets, side_width=max(2.6, w * .34),
+                                      line_height=.3, gap=.22, english_only=english_only)
                 if split:
                     visual, box = split[0], split[1]
                     _place_explanation(body, split[2], item["bullets"], split[3], f"第 {index} 页图片讲解要点")
@@ -367,8 +374,8 @@ def _build_template(slides, template, assets=None):
     return deck
 
 
-def _render_template(slides, output, template, assets=None):
-    _build_template(slides, template, assets).save(output)
+def _render_template(slides, output, template, assets=None, *, english_only=False):
+    _build_template(slides, template, assets, english_only=english_only).save(output)
 
 
 @dataclass
@@ -391,15 +398,16 @@ BUILTIN_VISUAL_BOX = (80, 245, 1120, 330)
 BUILTIN_IMAGE_REGION = (80, 245, 1120, 418)
 
 
-def builtin_visual_layout(item, assets=None):
+def builtin_visual_layout(item, assets=None, *, english_only=False):
     """(visual, box_px, text_box_px, arrangement) for built-in presets."""
-    split = _image_layout(item, BUILTIN_IMAGE_REGION, assets, side_width=400, line_height=34, gap=26, padding=10)
+    split = _image_layout(item, BUILTIN_IMAGE_REGION, assets, side_width=400, line_height=34,
+                          gap=26, padding=10, english_only=english_only, units_per_inch=96)
     if split:
         return split
     return item.get("visual"), BUILTIN_VISUAL_BOX, None, None
 
 
-def _blocks(item, index, theme, assets=None):
+def _blocks(item, index, theme, assets=None, *, english_only=False):
     foreground, accent, muted = ("F7F9FC", "70D8DF", "C1CBD8") if theme == "dark" else ("202936", "146B82", "4E5968")
     cover = item["layout"] in {"cover", "section", "closing"}
     blocks = [TextBlock(item["title"], 80, 205 if cover else 60, 1120, 160 if cover else 105,
@@ -407,7 +415,7 @@ def _blocks(item, index, theme, assets=None):
     if item["subtitle"]:
         blocks.append(TextBlock(item["subtitle"], 80, 395 if cover else 170, 1120, 66, 28, accent))
     if item.get("visual"):
-        _visual, _box, panel, arrangement = builtin_visual_layout(item, assets)
+        _visual, _box, panel, arrangement = builtin_visual_layout(item, assets, english_only=english_only)
         if arrangement == "side":
             top = panel[1]
             for bullet in item["bullets"]:
@@ -456,7 +464,7 @@ def build_svg_project(slides, build, template=None, assets=None, *, english_only
     notes_dir.mkdir(parents=True, exist_ok=True)
     language = "zh-CN" if re.search(r"[\u3400-\u9fff]", slides[0]["title"] + slides[0]["notes"]) else "en-US"
     for index, item in enumerate(slides, 1):
-        blocks = _blocks(item, index, theme, assets)
+        blocks = _blocks(item, index, theme, assets, english_only=english_only)
         role = "ending" if item["layout"] == "closing" else ("content" if item["layout"] == "two_column" else item["layout"])
         background = "17212F" if theme == "dark" else "FFFFFF"
         parts = [f'<svg xmlns="http://www.w3.org/2000/svg" lang="{language}" viewBox="0 0 1280 720" data-pptx-page-role="{role}" font-family="Microsoft YaHei">',
@@ -470,7 +478,7 @@ def build_svg_project(slides, build, template=None, assets=None, *, english_only
             parts.append(f'<text x="{block.x}" y="{block.y + block.size}" font-size="{block.size}" font-weight="{"bold" if block.bold else "normal"}" fill="#{block.color}">{spans}</text></g>')
         if item.get("visual"):
             from .visuals import visual_svg
-            visual, box, _panel, _arrangement = builtin_visual_layout(item, assets)
+            visual, box, _panel, _arrangement = builtin_visual_layout(item, assets, english_only=english_only)
             parts.append(visual_svg(visual, tuple(value / 96 for value in box), assets or {}, build))
         parts.append("</svg>")
         stem = f"{index:03d}_slide"
@@ -479,14 +487,14 @@ def build_svg_project(slides, build, template=None, assets=None, *, english_only
     return build
 
 
-def _build_builtin(slides, theme, assets=None):
+def _build_builtin(slides, theme, assets=None, *, english_only=False):
     deck = Presentation()
     deck.slide_width, deck.slide_height = Inches(13.333333), Inches(7.5)
     for index, item in enumerate(slides, 1):
         page = deck.slides.add_slide(deck.slide_layouts[6])
         page.background.fill.solid()
         page.background.fill.fore_color.rgb = RGBColor.from_string("17212F" if theme == "dark" else "FFFFFF")
-        for block_index, block in enumerate(_blocks(item, index, theme, assets)):
+        for block_index, block in enumerate(_blocks(item, index, theme, assets, english_only=english_only)):
             shape = page.shapes.add_textbox(Inches(block.x / 96), Inches(block.y / 96), Inches(block.width / 96), Inches(block.height / 96))
             if block_index == 0:
                 _mark_title(shape)
@@ -502,14 +510,14 @@ def _build_builtin(slides, theme, assets=None):
                 paragraph.font.color.rgb = RGBColor.from_string(block.color)
                 paragraph.line_spacing = 1.25
         if item.get("visual"):
-            visual, box, _panel, _arrangement = builtin_visual_layout(item, assets)
+            visual, box, _panel, _arrangement = builtin_visual_layout(item, assets, english_only=english_only)
             draw_visual(page, visual, tuple(value / 96 for value in box), assets)
         page.notes_slide.notes_text_frame.text = _notes(item)
     return deck
 
 
-def _render_builtin(slides, output, theme, assets=None):
-    _build_builtin(slides, theme, assets).save(output)
+def _render_builtin(slides, output, theme, assets=None, *, english_only=False):
+    _build_builtin(slides, theme, assets, english_only=english_only).save(output)
 
 
 def validate_page_layout(item, template=None, assets=None, *, english_only=False, verified_english_images=None):
@@ -525,11 +533,11 @@ def validate_page_layout(item, template=None, assets=None, *, english_only=False
     assets = assets or {}
     slides = _normalize([candidate], assets, english_only=english_only)
     if template is not None and str(template) not in BUILTIN_TEMPLATES:
-        deck = _build_template(slides, template, assets)
+        deck = _build_template(slides, template, assets, english_only=english_only)
     else:
-        deck = _build_builtin(slides, str(template or "clean"), assets)
+        deck = _build_builtin(slides, str(template or "clean"), assets, english_only=english_only)
     if english_only:
-        _prepare_english_deck(deck, slides, template, slides[0]['title'], verified_english_images)
+        _prepare_english_deck(deck, slides, template, slides[0]['title'], verified_english_images, assets=assets)
 
 
 def _master_export(slides, output, template, master_root, build, assets=None, *, english_only=False):
@@ -589,12 +597,13 @@ def _delivery_check(path, notify):
     return report
 
 
-def _english_deck_check(deck, document_title, verified_english_images=None):
+def _english_deck_check(deck, document_title, verified_english_images=None, source_images=None):
     """Audit rendered text plus inherited layers before publishing strict English."""
     from .english import english_text_errors
 
     errors = english_text_errors(document_title, 'document_title')
     verified = set(verified_english_images or ())
+    source_images = source_images or {}
     seen = set()
     parts = []
     for number, page in enumerate(deck.slides, 1):
@@ -615,8 +624,15 @@ def _english_deck_check(deck, document_title, verified_english_images=None):
         for node in part._element.xpath('.//a:blip'):
             rid = node.get('{http://schemas.openxmlformats.org/officeDocument/2006/relationships}embed')
             rel = part.rels.get(rid) if rid else None
-            if (rel is None or rel.is_external
-                    or hashlib.sha256(rel.target_part.blob).hexdigest() not in verified):
+            digest = hashlib.sha256(rel.target_part.blob).hexdigest() if rel is not None and not rel.is_external else None
+            allowed_source = False
+            picture = node.getparent().getparent()
+            if picture is not None and picture.tag == '{http://schemas.openxmlformats.org/presentationml/2006/main}pic':
+                properties = picture.xpath('./p:nvPicPr/p:cNvPr')
+                if properties:
+                    expected = source_images.get((key, properties[0].get('id')))
+                    allowed_source = expected is not None and expected == (properties[0].get('name'), digest)
+            if rel is None or rel.is_external or (digest not in verified and not allowed_source):
                 errors.append(f'{label} 包含未经全英文核验的图片，请先确认模板图片中文字全部为英文')
         for node in part._element.xpath('.//a:t'):
             errors.extend(english_text_errors(node.text or '', label))
@@ -632,9 +648,55 @@ def _english_deck_check(deck, document_title, verified_english_images=None):
         raise ValueError('全英文 PPT 校验失败：' + '\n'.join(dict.fromkeys(errors)))
 
 
-def _prepare_english_deck(deck, slides, template, document_title, verified_english_images=None):
-    if any(item.get('visual') and item['visual'].get('kind') == 'image' for item in slides):
-        raise ValueError('全英文模式不直接复用来源图片，请依据资料生成英文可编辑图文')
+def _source_image_allowances(deck, slides, template, assets):
+    """Preserve source pixels only at their program-owned place on that page.
+
+    Source artwork is evidence and may retain its original labels. It must not
+    authorize an unverified logo, inherited image or background elsewhere.
+    """
+    allowed = {}
+    for page, item in zip(deck.slides, slides):
+        visual = item.get('visual') or {}
+        if visual.get('kind') != 'image':
+            continue
+        asset_id = visual['asset_id']
+        record = assets.get(asset_id)
+        source_refs = record.get('source_refs') if isinstance(record, dict) else None
+        if (not isinstance(source_refs, list) or not all(isinstance(ref, str) for ref in source_refs)
+                or not set(source_refs) & set(visual.get('source_refs', []))
+                or not set(visual.get('source_refs', [])) <= set(item.get('source_refs', []))):
+            raise ValueError(f'来源图片 {asset_id} 必须有与当前页及图示匹配的 source_refs')
+        blob = Path(record['path']).expanduser().resolve().read_bytes()
+        digest = hashlib.sha256(blob).hexdigest()
+        if record.get('sha256') is not None and record['sha256'] != digest:
+            raise ValueError(f'来源图片 {asset_id} 的内容与已登记 SHA256 不符')
+        pictures = [shape for shape in page.shapes if shape._element.tag.endswith('}pic')]
+        selected = [shape for shape in pictures if shape.name == 'Source Image ' + asset_id]
+        if not selected and (template is None or str(template) in BUILTIN_TEMPLATES):
+            # The optional SVG exporter can rename objects. Accept only the
+            # exact source bytes at the same position as our native renderer.
+            reference = _build_builtin([item], str(template or 'clean'), assets, english_only=True).slides[0]
+            expected = next(shape for shape in reference.shapes if shape.name == 'Source Image ' + asset_id)
+            selected = [shape for shape in pictures if hashlib.sha256(shape.image.blob).hexdigest() == digest
+                        and all(abs(getattr(shape, field) - getattr(expected, field)) <= Inches(.001)
+                                for field in ('left', 'top', 'width', 'height'))]
+        if len(selected) != 1:
+            raise ValueError(f'来源图片 {asset_id} 的完整图片对象缺失或不唯一')
+        picture = selected[0]
+        width, height = picture.image.size
+        if (hashlib.sha256(picture.image.blob).hexdigest() != digest
+                or any(abs(getattr(picture, field)) > 1e-9 for field in ('crop_left', 'crop_right', 'crop_top', 'crop_bottom'))
+                or abs(picture.width * height - picture.height * width) > max(width, height)
+                or picture.left < 0 or picture.top < 0
+                or picture.left + picture.width > deck.slide_width
+                or picture.top + picture.height > deck.slide_height):
+            raise ValueError(f'来源图片 {asset_id} 必须在页面内原样、完整、等比展示，不裁剪或拉伸')
+        allowed[(str(page.part.partname), str(picture.shape_id))] = (picture.name, digest)
+    return allowed
+
+
+def _prepare_english_deck(deck, slides, template, document_title, verified_english_images=None, *, assets=None):
+    source_images = _source_image_allowances(deck, slides, template, assets or {})
     if (template is not None and str(template) not in BUILTIN_TEMPLATES
             and inspect_template(template)['profile'] == 'xhs-v5'):
         for page, item in zip(deck.slides, slides):
@@ -643,7 +705,7 @@ def _prepare_english_deck(deck, slides, template, document_title, verified_engli
                           label='Section number', size=18)
     for page, item in zip(deck.slides, slides):
         page.notes_slide.notes_text_frame.text = _notes(item, english_only=True)
-    _english_deck_check(deck, document_title, verified_english_images)
+    _english_deck_check(deck, document_title, verified_english_images, source_images)
 
 
 def render_deck(slides, output, *, template=None, master_root=None, build=None, assets=None, document_title=None,
@@ -672,17 +734,17 @@ def render_deck(slides, output, *, template=None, master_root=None, build=None, 
     with tempfile.TemporaryDirectory(prefix=".authoring-", dir=output.parent) as tmp:
         temporary = Path(tmp) / "generated.pptx"
         if native_template:
-            _render_template(slides, temporary, template, assets)
+            _render_template(slides, temporary, template, assets, english_only=english_only)
         elif master_root:
             _master_export(slides, temporary, str(template or "clean"), master_root,
                            Path(build) if build else Path(tmp) / "master-project", assets, english_only=english_only)
         else:
-            _render_builtin(slides, temporary, str(template or "clean"), assets)
+            _render_builtin(slides, temporary, str(template or "clean"), assets, english_only=english_only)
         deck = Presentation(temporary)
         if len(deck.slides) != len(slides) or any(not page.notes_slide.notes_text_frame.text.strip() for page in deck.slides):
             raise RuntimeError("生成 PPTX 的页数或 Notes 校验失败")
         if english_only:
-            _prepare_english_deck(deck, slides, template, document_title, verified_english_images)
+            _prepare_english_deck(deck, slides, template, document_title, verified_english_images, assets=assets)
         missing = missing_fonts(deck)
         for family, pages in missing.items():
             notify(f"字体未安装：{family}（第 {'、'.join(map(str, pages))} 页使用）。PowerPoint 会用其他字体代替，"

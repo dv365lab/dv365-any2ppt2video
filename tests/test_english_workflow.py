@@ -1,9 +1,13 @@
 """English-only authoring owns separate progress and revalidates cached prose."""
 import json
+import hashlib
 from pathlib import Path
 import unittest
 from unittest.mock import patch
 
+from PIL import Image, ImageDraw
+
+from authoring.figure_reading import assign_figure_pages
 from authoring.sources import SourceChunk
 from authoring.workflow import run_workflow
 from tests import test_authoring_workflow as _fixtures
@@ -158,29 +162,112 @@ class EnglishWorkflowTests(unittest.TestCase):
         self.assertEqual(self.planner.return_value.generate_slide_content.call_count, content_calls)
         self.assertEqual(self.planner.return_value.generate_notes.call_count, notes_calls)
 
-    def test_figure_text_remains_evidence_without_reusing_original_image(self):
-        self.configure_english()
-        figure = {'id': 'figure1', 'path': str(self.root / 'figure.png'), 'sha256': 'fixture',
+    def source_figure(self):
+        path = self.root / 'figure.png'
+        image = Image.new('RGB', (400, 180), 'white')
+        drawing = ImageDraw.Draw(image)
+        drawing.rectangle((15, 50, 160, 140), outline='blue', width=3)
+        drawing.rectangle((240, 50, 385, 140), outline='green', width=3)
+        drawing.line((160, 95, 240, 95), fill='black', width=3)
+        drawing.text((20, 60), '复位 / Reset', fill='black')
+        drawing.text((245, 60), '空闲 / Idle', fill='black')
+        image.save(path)
+        return {'id': 'figure1', 'path': str(path),
+                  'sha256': hashlib.sha256(path.read_bytes()).hexdigest(),
+                  'width': 400, 'height': 180, 'mime_type': 'image/png', 'caption': '中文原图',
                   'source_refs': ['figure-source'],
-                  'figure': {'chunk_id': 'figure-source', 'title': '中文原图',
+                  'figure': {'chunk_id': 'figure-source', 'title': '中文原图', 'complete': True,
+                             'page': 1, 'index': 1,
                              'transcription': 'Value 0x10 at row 2', 'checks': 'Do not infer another value'}}
-        def read_figures(documents, assets, client, **kwargs):
-            documents[0].sections.append(SourceChunk(
-                id='figure-source', locator='Figure 1', text='图中复位保持两个周期。', asset_ids=['figure1']))
-            return assets
+
+    def configure_source_figure(self, *, english=True):
+        if english:
+            self.configure_english()
+        make_outline = self.english_outline if english else self.make_outline
+        make_content = self.english_content if english else self.make_content
+        def outline(sources, **kwargs):
+            result = make_outline(sources, **kwargs)
+            for page in result['slides']:
+                page['source_refs'].append('figure-source')
+            result['learning_units'][0]['source_refs'].append('figure-source')
+            return result
+        def content(outline, page, sources, **kwargs):
+            result = make_content(outline, page, sources, **kwargs)
+            if page.get('asset_id'):
+                result['visual'] = {'kind': 'image', 'title': '',
+                    'caption': 'Reset timing diagram' if english else '复位时序图',
+                    'asset_id': page['asset_id'], 'source_refs': ['figure-source']}
+            return result
+        self.planner.return_value.generate_outline.side_effect = outline
+        self.planner.return_value.generate_slide_content.side_effect = content
+
+    def read_source_figure(self, documents, assets, client, **kwargs):
+        documents[0].sections.append(SourceChunk(
+            id='figure-source', locator='Figure 1', text='图中复位保持两个周期。', asset_ids=['figure1']))
+        return assets
+
+    def test_english_mode_reuses_complete_source_figure_on_explaining_pages(self):
+        self.configure_source_figure()
+        figure = self.source_figure()
+        original_bytes = Path(figure['path']).read_bytes()
         with patch('authoring.workflow.collect_assets', return_value=[figure]), \
-                patch('authoring.workflow.read_figures', side_effect=read_figures) as read, \
-                patch('authoring.workflow.assign_figure_pages') as assign:
-            run_workflow([self.source], self.output, **self.options, english_only=True)
+                patch('authoring.workflow.read_figures', side_effect=self.read_source_figure) as read, \
+                patch('authoring.workflow.assign_figure_pages', wraps=assign_figure_pages) as assign:
+            result = run_workflow([self.source], self.output, **self.options, english_only=True)
         read.assert_called_once()
         self.assertEqual(read.call_args.kwargs['language'], 'en-US')
-        assign.assert_not_called()
-        self.assertTrue(all(call.kwargs['assets'] == [] for call in self.planner.call_args_list))
+        assign.assert_called_once()
+        self.assertFalse(assign.call_args.kwargs['allow_insert'])
+        self.assertTrue(all(call.kwargs['assets'] == [figure] for call in self.planner.call_args_list))
+        pages = json.loads((Path(result['work_dir']) / 'slides.json').read_text(encoding='utf-8'))
+        self.assertEqual(len(pages), 2)
+        for page in pages:
+            self.assertEqual(page['visual']['kind'], 'image')
+            self.assertEqual(page['visual']['asset_id'], 'figure1')
+            self.assertEqual(page['visual']['caption'], 'Reset timing diagram')
+            self.assertIn('Hold reset', page['notes'])
+        self.assertEqual(Path(figure['path']).read_bytes(), original_bytes)
+        self.assertEqual(self.render.call_args.kwargs['assets']['figure1']['sha256'], figure['sha256'])
         sources = self.planner.return_value.generate_outline.call_args.args[0]
-        self.assertTrue(any(source['id'] == 'figure-source' and '两个周期' in source['text'] for source in sources))
         figure_source = next(source for source in sources if source['id'] == 'figure-source')
+        self.assertIn('两个周期', figure_source['text'])
         self.assertIn('Value 0x10 at row 2', figure_source['text'])
         self.assertIn('Do not infer another value', figure_source['text'])
+
+    def test_chinese_mode_keeps_existing_original_figure_path_and_chinese_notes(self):
+        self.configure_source_figure(english=False)
+        figure = self.source_figure()
+        with patch('authoring.workflow.collect_assets', return_value=[figure]), \
+                patch('authoring.workflow.read_figures', side_effect=self.read_source_figure) as read, \
+                patch('authoring.workflow.assign_figure_pages', wraps=assign_figure_pages) as assign:
+            result = run_workflow([self.source], self.output, **self.options)
+        self.assertEqual(read.call_args.kwargs['language'], '中文')
+        assign.assert_called_once()
+        self.assertNotIn('english_only', self.render.call_args.kwargs)
+        pages = json.loads((Path(result['work_dir']) / 'slides.json').read_text(encoding='utf-8'))
+        self.assertTrue(all(page['visual']['asset_id'] == 'figure1' for page in pages))
+        self.assertTrue(all(page['visual']['caption'] == '复位时序图' for page in pages))
+        self.assertTrue(all('我们首先拉高' in page['notes'] for page in pages))
+
+    def test_english_policy_version_refreshes_english_only_and_preserves_old_pptx(self):
+        chinese = run_workflow([self.source], self.output, **self.options)
+        chinese_job = (self.work / 'job.json').read_bytes()
+        chinese_cache = (self.work / 'cache.json').read_bytes()
+        self.configure_english()
+        with patch('authoring.workflow.ENGLISH_MODE_VERSION', 100):
+            previous = run_workflow([self.source], self.output, **self.options, english_only=True)
+        previous_pptx = Path(previous['pptx'])
+        previous_bytes = previous_pptx.read_bytes()
+        calls = self.planner.return_value.generate_slide_content.call_count
+        with patch('authoring.workflow.ENGLISH_MODE_VERSION', 101):
+            updated = run_workflow([self.source], self.output, **self.options, english_only=True)
+        self.assertGreater(self.planner.return_value.generate_slide_content.call_count, calls)
+        self.assertNotEqual(updated['pptx'], previous['pptx'])
+        self.assertEqual(previous_pptx.read_bytes(), previous_bytes)
+        self.assertEqual((self.work / 'job.json').read_bytes(), chinese_job)
+        self.assertEqual((self.work / 'cache.json').read_bytes(), chinese_cache)
+        resumed = run_workflow([self.source], self.output, **self.options)
+        self.assertEqual(resumed['pptx'], chinese['pptx'])
 
 
 if __name__ == '__main__':

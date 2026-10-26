@@ -33,7 +33,14 @@ def template_text_limits(layout, template=None, english_only=False):
             else value for key, value in limits.items()}
 
 
-def image_reflow_rules(limits):
+def image_reflow_rules(limits, english_only=False):
+    if english_only:
+        return (f"An image page has at most {limits['max_bullets']} English reading points, each at most "
+                f"{limits['bullet_chars']} characters, and an English caption of at most "
+                f"{visual_text_limits(True)['caption_chars']} characters. Reflow complete facts between them. "
+                "Preserve the complete original image and every independent fact, precise quantity, unit, "
+                "condition, label meaning and relationship. Source-image pixels may retain original labels; "
+                "all newly written text must be English. Do not truncate words or invent abbreviations.")
     return (
         f"image 页 bullets 最多 {limits['max_bullets']} 条、每条最多 {limits['bullet_chars']} 字符，"
         'visual.caption 最多 80 字符；要点与图注可以联动重排，保留原图主题及全部独立事实。'
