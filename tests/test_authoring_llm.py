@@ -506,6 +506,40 @@ class LLMContracts(unittest.TestCase):
         self.assertEqual(client.config.public_config(), before)
         self.assertEqual(_Endpoint.requests[0][2]["messages"], _Endpoint.requests[1][2]["messages"])
 
+    def test_high_reasoning_truncation_recovers_at_low_without_changing_saved_profile(self):
+        cut = {"choices": [{"message": {"content": '{"notes":'}, "finish_reason": "length"}]}
+        _Endpoint.responses = [(200, cut), (200, _chat({"notes": "Complete English narration."}))]
+        client = self.client(max_tokens=16384, enable_reasoning=True, reasoning_effort='high')
+        before = client.config.public_config()
+        result = client.generate_json('system', 'Original source-grounded narration prompt')
+        self.assertEqual(result['notes'], 'Complete English narration.')
+        bodies = [body for _, _, body in _Endpoint.requests]
+        self.assertEqual([body['reasoning_effort'] for body in bodies], ['high', 'low'])
+        self.assertEqual([body['max_completion_tokens'] for body in bodies], [16384, 32768])
+        self.assertEqual(bodies[0]['messages'], bodies[1]['messages'])
+        self.assertEqual(client.config.public_config(), before)
+
+    def test_high_reasoning_recovery_retains_the_full_bounded_output_budget(self):
+        cut = {"choices": [{"message": {"content": '{"notes":'}, "finish_reason": "length"}]}
+        _Endpoint.responses = [(200, cut), (200, cut), (200, _chat({'notes': 'Complete narration.'}))]
+        client = self.client(max_tokens=16384, enable_reasoning=True, reasoning_effort='high')
+        self.assertEqual(client.generate_json('system', 'prompt')['notes'], 'Complete narration.')
+        bodies = [body for _, _, body in _Endpoint.requests]
+        self.assertEqual([body['max_completion_tokens'] for body in bodies], [16384, 32768, 65536])
+        self.assertEqual([body['reasoning_effort'] for body in bodies], ['high', 'low', 'low'])
+
+    def test_high_reasoning_service_retry_keeps_model_prompt_and_saved_profile(self):
+        _Endpoint.responses = [(503, {}), (200, _chat({'ok': True}))]
+        client = self.client(retries=1, enable_reasoning=True, reasoning_effort='high')
+        before = client.config.public_config()
+        with patch('authoring.llm.time.sleep'):
+            self.assertEqual(client.generate_json('system', 'original prompt'), {'ok': True})
+        bodies = [body for _, _, body in _Endpoint.requests]
+        self.assertEqual([body['reasoning_effort'] for body in bodies], ['high', 'low'])
+        self.assertEqual(bodies[0]['messages'], bodies[1]['messages'])
+        self.assertEqual(bodies[0]['model'], bodies[1]['model'])
+        self.assertEqual(client.config.public_config(), before)
+
     def test_length_flag_does_not_discard_complete_validated_json(self):
         payload = _chat({"notes": "完整讲稿"})
         payload["choices"][0]["finish_reason"] = "length"

@@ -450,6 +450,21 @@ class LLMClient:
     def complete(self, system: str, prompt: str, *, images=None) -> str:
         url, headers, body = self._request(system, prompt, images)
         req = request.Request(url, data=json.dumps(body, ensure_ascii=False).encode("utf-8"), headers=headers, method="POST")
+        lowered_retry_reasoning = False
+        def lower_retry_reasoning():
+            nonlocal req, lowered_retry_reasoning
+            if (not lowered_retry_reasoning and self.config.enable_reasoning
+                    and self.config.provider in {'openai', 'azure_openai'}
+                    and self.config.reasoning_effort == 'high'):
+                retry_body = copy.deepcopy(body)
+                if self.config.use_responses_api:
+                    retry_body['reasoning']['effort'] = 'low'
+                else:
+                    retry_body['reasoning_effort'] = 'low'
+                req = request.Request(url, data=json.dumps(retry_body, ensure_ascii=False).encode('utf-8'),
+                                      headers=headers, method='POST')
+                lowered_retry_reasoning = True
+                self._notify('服务重试临时将推理强度降为 low；保留原模型、完整输入、输出预算和已保存配置')
         for attempt in range(self.config.retries + 1):
             try:
                 with self._waiting(attempt):
@@ -490,6 +505,7 @@ class LLMClient:
                     if delay > self.config.timeout:
                         raise LLMError(f'模型接口 HTTP {code} 要求等待 {delay:g} 秒，超过当前超时设置；请稍后从已保存进度继续') from None
                     self._notify(f"模型接口 HTTP {code}，等待 {delay:g} 秒后进行第 {attempt + 1}/{self.config.retries} 次服务重试")
+                    lower_retry_reasoning()
                     time.sleep(delay)
                     continue
                 hint = {401: "请检查 API Key", 403: "请检查模型访问权限", 404: "请检查接口地址和模型名称",
@@ -500,6 +516,7 @@ class LLMClient:
             except (error.URLError, TimeoutError, OSError):
                 if attempt < self.config.retries:
                     self._notify(f"模型连接失败或超时，即将进行第 {attempt + 1}/{self.config.retries} 次服务重试")
+                    lower_retry_reasoning()
                     time.sleep(min(2 ** attempt, 8))
                     continue
                 raise LLMConnectionError("无法连接大模型接口或请求超时，请检查网络、地址和超时配置") from None
@@ -570,10 +587,13 @@ class LLMClient:
         repair_context, local_repair = None, False
         rate_retries, connection_retries, service_retries = 0, 0, 0
         empty_response_retries, empty_retry_reasoning_effort = 0, None
+        truncation_retry_reasoning_effort = None
         local_timeout = min(self.config.timeout, 90)
         while True:
             # Per-call recovery must not mutate the saved profile or cache identity.
             call_config = replace(self.config, max_tokens=token_budget)
+            if truncation_retry_reasoning_effort is not None and not local_repair:
+                call_config = replace(call_config, reasoning_effort=truncation_retry_reasoning_effort)
             if empty_retry_reasoning_effort is not None and not local_repair:
                 call_config = replace(call_config, reasoning_effort=empty_retry_reasoning_effort)
             if local_repair:
@@ -651,8 +671,15 @@ class LLMClient:
                     validation_errors.append(str(exc))
                 failed_content = json.dumps(result, ensure_ascii=False) if decoded and repair_base is not None else content
                 if truncated and not decoded:
+                    lowered_reasoning = False
+                    if (not local_repair and truncation_retry_reasoning_effort is None
+                            and self.config.enable_reasoning and self.config.reasoning_effort == 'high'
+                            and self.config.provider in {'openai', 'azure_openai'} and truncation_retries < 2):
+                        truncation_retry_reasoning_effort = 'low'
+                        lowered_reasoning = True
+                        self._notify('JSON 被截断，恢复请求临时将推理强度降为 low；保留完整输入与原配置')
                     expanded = min(token_budget * 2, token_ceiling)
-                    if truncation_retries < 2 and expanded > token_budget:
+                    if truncation_retries < 2 and (expanded > token_budget or lowered_reasoning):
                         token_budget = expanded
                         truncation_retries += 1
                         self._notify(f"JSON 被截断，临时提高本次输出上限至 {token_budget} tokens，"
