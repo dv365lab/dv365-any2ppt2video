@@ -346,7 +346,8 @@ def visual_prompt_rules(assets, sources, *, outline=False, language=None):
     return shared + """
 每页新增 visual 对象。按本页大纲 visual_kind 生成对应图，不得把关系/图解退回普通 bullets。
 visual.kind=none 时：{"kind":"none","caption":"不需要图示的原因"}。
-其余 visual 共有字段：kind、title（≤30字）、caption（≤80字）、source_refs（仅本页真实资料 id）。
+其余 visual 共有字段：kind、title（≤30字）、caption、source_refs（仅本页真实资料 id）。
+自动绘制图示的 caption 最多 80 字；原图 image 的图注建议约 80 字，按实际字体、换行和可用区域校验，完整信号名和条件能放下时不因超过估计字数而删减。
 architecture/flow：nodes 数组 2–6 项，每项 {"id":"唯一英文id","label":"≤16字","detail":"可选≤40字"}；
 edges 数组 1–8 项，每项 {"from":"节点id","to":"节点id","label":"≤24字的关系或动作"}。
 sequence：同样 nodes/edges，但 nodes 最多 4 项、不要 detail，edges 最多 6 项；edges 顺序就是交互顺序。

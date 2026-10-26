@@ -164,12 +164,12 @@ class ImageContentRepairTests(unittest.TestCase):
                 self.assertEqual(result['bullets'], candidate['bullets'])
                 self.assertEqual(result['visual']['caption'], caption)
 
-    def test_overlong_image_caption_can_reflow_into_bullets(self):
+    def test_image_caption_estimate_does_not_force_rewriting_fitting_facts(self):
         candidate = {**self.candidate, 'bullets': self.fixed_bullets,
                      'visual': {**self.candidate['visual'], 'caption': '接口说明' * 25}}
-        with self.assertRaises(StructuredOutputError) as raised:
-            self.validate(candidate)
-        self.assertEqual(set(raised.exception.repair_paths), {'bullets', 'visual.caption'})
+        result = self.validate(candidate)
+        self.assertEqual(result['visual']['caption'], candidate['visual']['caption'])
+        self.assertEqual(result['bullets'], candidate['bullets'])
 
     def test_title_only_error_does_not_unlock_other_fields(self):
         candidate = {**self.candidate, 'bullets': self.fixed_bullets, 'title': '长标题' * 40}

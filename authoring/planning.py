@@ -184,8 +184,8 @@ def validate_visual(data: Any, source_ids: set[str], assets=None, *, english_onl
         raise ValueError("visual 必须为含有效 kind 的对象")
     kind = data["kind"]
     limits = visual_text_limits(english_only)
-    if kind == 'image' and english_only:
-        limits['caption_chars'] = source_image_text_limits(True)['caption_chars']
+    if kind == 'image':
+        limits['caption_chars'] = source_image_text_limits(english_only)['caption_chars']
     if kind == "none":
         return {"kind": "none", "caption": _text(data.get("caption", ""), "visual.caption", minimum=0, maximum=limits['caption_chars'])}
     visual_errors, visual_paths = [], set()
@@ -640,7 +640,7 @@ def bind_planned_asset(data: Any, expected: dict[str, Any], assets, template=Non
     caption = visual.get("caption") if isinstance(visual.get("caption"), str) and visual.get("caption").strip() else ""
     bound = {**visual, "kind": "image", "asset_id": asset_id,
              "source_refs": list(dict.fromkeys([ref for ref in visual_refs if isinstance(ref, str)] + allowed)),
-             "caption": caption or ('' if english_only else str(record.get("caption") or "")[:80])}
+             "caption": caption or ('' if english_only else str(record.get("caption") or ""))}
     for key in ("nodes", "edges", "columns"):
         bound.pop(key, None)
     bound_data = {**data, "source_refs": list(dict.fromkeys([ref for ref in refs if isinstance(ref, str)] + allowed)),

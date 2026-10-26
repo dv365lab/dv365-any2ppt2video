@@ -13,11 +13,12 @@ ENGLISH_PROSE_GUARDS = {'title_chars': 300, 'subtitle_chars': 1000, 'bullet_char
 def source_image_text_limits(english_only=False):
     """Schema guards, separate from drafting estimates and measured layout.
 
-    English source diagrams often need a complete signal/order expression.
+    Source diagrams often need a complete signal/order expression, including
+    English signal names within Chinese explanations.
     The renderer measures its actual font and available explanation panel;
     these bounds only keep a model from returning a whole document as a label.
     """
-    return {'bullet_chars': 500, 'caption_chars': 1000} if english_only else {'bullet_chars': 46, 'caption_chars': 80}
+    return {'bullet_chars': 500 if english_only else 46, 'caption_chars': 1000}
 
 
 def display_capacity(characters, english_only=False):
@@ -59,7 +60,9 @@ def image_reflow_rules(limits, english_only=False):
                 "all newly written text must be English. Do not truncate words or invent abbreviations.")
     return (
         f"image 页 bullets 最多 {limits['max_bullets']} 条、每条最多 {limits['bullet_chars']} 字符，"
-        'visual.caption 最多 80 字符；要点与图注可以联动重排，保留原图主题及全部独立事实。'
+        '原图图注建议约 80 字符，按实际字体、换行和可用图文区域校验是否放得下；'
+        '完整英文信号名与条件能放下时不因超过估计字数而删除。'
+        '要点与图注可以联动重排，保留原图主题及全部独立事实。'
         '要点已满时不要继续把英文名称枚举挤进同一条；用准确中文称谓组织读图要点，'
         '将必要的完整英文名称及其中文对应关系移入图注，或在条数允许时拆分、合并相关短句。'
         '接口编号、对象归属、数字精度、单位、位宽与常量位必须保持一致，'

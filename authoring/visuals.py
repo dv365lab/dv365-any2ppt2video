@@ -42,8 +42,8 @@ def validate_visual(value, assets=None, *, english_only=False):
         raise ValueError("图示 visual.kind 不受支持")
     kind = value["kind"]
     limits = visual_text_limits(english_only)
-    if kind == 'image' and english_only:
-        limits['caption_chars'] = source_image_text_limits(True)['caption_chars']
+    if kind == 'image':
+        limits['caption_chars'] = source_image_text_limits(english_only)['caption_chars']
     if kind == "none":
         return None
     refs = value.get("source_refs")
