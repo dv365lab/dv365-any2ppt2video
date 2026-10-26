@@ -29,7 +29,7 @@ from .templates import (BUILTIN_TEMPLATES, content_shapes, inspect_template,
                         is_xhs_template, open_template, select_exemplar)
 from .text_metrics import TextMeasure, missing_fonts, shape_measure
 from .visuals import caption_height_inches, draw_visual, validate_visual
-from .content_contract import visual_text_limits, source_image_text_limits
+from .content_contract import ENGLISH_PROSE_GUARDS
 
 
 def _normalize(slides, assets=None, *, english_only=False):
@@ -66,8 +66,7 @@ def _normalize(slides, assets=None, *, english_only=False):
         image_page = bool(visual) and visual["kind"] == "image"
         most, longest = (4, 46) if image_page else (2, 40)
         if english_only:
-            longest = (source_image_text_limits(True)['bullet_chars'] if image_page
-                       else visual_text_limits(True)['visual_bullet_chars'])
+            longest = ENGLISH_PROSE_GUARDS['bullet_chars']
         if visual and (len(bullets) > most or any(len(b) > longest for b in bullets)):
             raise ValueError(f"第 {index} 页图示页正文最多 {most} 条，每条最多 {longest} 字，详细解释保留在 Notes")
         if role == "section":

@@ -59,6 +59,34 @@ class EnglishContentTests(unittest.TestCase):
             self.assertEqual(Planner(self.client()).generate_notes(
                 {'title': 'AXI', 'slides': [self.page]}, self.content, self.sources), '主设备发起请求。')
 
+    def test_english_notes_without_repeated_reference_metadata_use_verified_page_sources(self):
+        detailed = 'The master issues requests and the slave returns the requested data. ' * 30
+        for index, reply in enumerate(({'notes': detailed}, {'notes': detailed, 'source_refs': None})):
+            with self.subTest(index=index), patch.object(LLMClient, 'complete', return_value=json.dumps(reply)) as complete:
+                client = LLMClient(LLMConfig(model='english-notes-refs', repair_retries=0))
+                result = Planner(client, english_only=True).generate_notes(
+                    {'title': 'AXI', 'slides': [self.page]}, self.content,
+                    self.sources + [{'id': 'unrelated', 'text': 'An unrelated source.'}])
+                self.assertEqual(result, detailed.strip())
+                complete.assert_called_once()
+
+    def test_english_reference_inheritance_does_not_accept_empty_or_uncited_references(self):
+        detailed = 'The master issues requests and the slave returns the requested data. ' * 30
+        for refs in ([], ['invented'], ['unrelated']):
+            with self.subTest(refs=refs), patch.object(LLMClient, 'complete', return_value=json.dumps(
+                    {'notes': detailed, 'source_refs': refs})):
+                client = LLMClient(LLMConfig(model='english-notes-refs', repair_retries=0))
+                with self.assertRaises(LLMStructuredOutputError):
+                    Planner(client, english_only=True).generate_notes(
+                        {'title': 'AXI', 'slides': [self.page]}, self.content,
+                        self.sources + [{'id': 'unrelated', 'text': 'An unrelated source.'}])
+
+    def test_original_mode_still_requires_model_reference_metadata(self):
+        with patch.object(LLMClient, 'complete', return_value=json.dumps({'notes': '主设备发起请求。'})):
+            client = LLMClient(LLMConfig(model='original-notes-refs', repair_retries=0))
+            with self.assertRaises(LLMStructuredOutputError):
+                Planner(client).generate_notes({'title': 'AXI', 'slides': [self.page]}, self.content, self.sources)
+
 
 if __name__ == '__main__':
     unittest.main()

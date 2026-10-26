@@ -10,7 +10,8 @@ import uuid
 from .llm import LLMClient, LLMError, StructuredOutputError
 from .content_contract import (page_text_limits, normalize_outline_layout, comparison_reflow_rules,
                                image_reflow_rules, OUTLINE_POINT_CHARS, OUTLINE_VISUAL_GOAL_CHARS,
-                               display_capacity, visual_text_limits, template_text_limits, source_image_text_limits)
+                               display_capacity, visual_text_limits, template_text_limits, source_image_text_limits,
+                               ENGLISH_PROSE_GUARDS)
 from .prompts import (generation_system_prompt, adaptive_notes_prompt, digest_prompt,
                       slide_prompt, source_context, asset_catalog, display_language_rule)
 from .outline_detail import OUTLINE_DETAILS
@@ -308,7 +309,10 @@ def validate_visual(data: Any, source_ids: set[str], assets=None, *, english_onl
 
 
 def validate_template_content(slide: dict[str, Any], template: dict[str, Any] | None, *, english_only=False) -> dict[str, Any]:
-    """Reject oversize content before render, so the LLM can perform bounded repair."""
+    """Check template structure and legacy Chinese capacity estimates.
+
+    English editable text uses schema guards here and measured fit at render.
+    """
     if not template:
         return slide
     errors, repair_paths = [], set()
@@ -332,32 +336,33 @@ def validate_template_content(slide: dict[str, Any], template: dict[str, Any] | 
         fail("layout 必须存在于模板 available_layouts 中", 'layout')
     limits = template_text_limits(slide['layout'], template, english_only)
     for field, key in (("title", "title_chars"), ("subtitle", "subtitle_chars")):
-        maximum = limits.get(key)
+        maximum = None if english_only else limits.get(key)
         if maximum is not None and len(slide.get(field, "")) > maximum:
             fail(f"{field} 超出模板容量，最多 {maximum} 字符，当前 {len(slide.get(field, ''))}", field)
     maximum = limits.get("max_bullets")
     if maximum is not None and len(slide["bullets"]) > maximum:
         fail(f"bullets 超出模板容量，最多 {maximum} 条，当前 {len(slide['bullets'])}", 'bullets')
-    measured_image = english_only and (slide.get('visual') or {}).get('kind') == 'image'
-    maximum = None if measured_image else limits.get("bullet_chars")
+    # Template character estimates were derived from CJK examples. English
+    # titles/body/columns use the real font and geometry checked by the renderer.
+    maximum = None if english_only else limits.get("bullet_chars")
     if maximum is not None and any(len(bullet) > maximum for bullet in slide["bullets"]):
         fail(f"每条 bullet 超出模板容量，最多 {maximum} 字符", 'bullets')
-    maximum = None if measured_image else limits.get("bullet_chars_total", limits.get(f"{slide['layout']}_bullet_chars_total"))
+    maximum = None if english_only else limits.get("bullet_chars_total", limits.get(f"{slide['layout']}_bullet_chars_total"))
     check_total(slide['bullets'], maximum, f"{slide['layout']} 页 bullets 合计（含分隔符）", 'bullets')
-    maximum = None if measured_image else limits.get("subtitle_and_bullets_chars_total")
+    maximum = None if english_only else limits.get("subtitle_and_bullets_chars_total")
     check_total(([slide['subtitle']] if slide.get('subtitle') else []) + slide['bullets'],
                 maximum, f"{slide['layout']} 页副标题与 bullets 合计", 'subtitle', 'bullets')
     maximum = limits.get("max_columns")
     if maximum is not None and len(slide["columns"]) > maximum:
         fail(f"columns 超出模板容量，最多 {maximum} 栏", 'columns')
     for column in slide["columns"]:
-        title_max = limits.get("column_title_chars", limits.get("subtitle_chars"))
+        title_max = None if english_only else limits.get("column_title_chars", limits.get("subtitle_chars"))
         if title_max is not None and len(column["title"]) > title_max:
             fail(f"每个 column.title 最多 {title_max} 字符", 'columns')
         maximum = limits.get("column_bullets")
         if maximum is not None and len(column["bullets"]) > maximum:
             fail(f"每个 column 最多 {maximum} 条 bullets", 'columns')
-        maximum = limits.get("column_bullet_chars")
+        maximum = None if english_only else limits.get("column_bullet_chars")
         if maximum is not None and any(len(bullet) > maximum for bullet in column["bullets"]):
             fail(f"每条 column.bullet 最多 {maximum} 字符", 'columns')
     if errors:
@@ -478,8 +483,7 @@ def validate_slide_content(data: dict[str, Any], source_ids: set[str], expected:
     # Capacity does not depend on the diagram already passing validation.
     has_visual = isinstance(raw_visual, dict) and raw_visual.get('kind') not in (None, 'none')
     capacity = page_text_limits(expected['layout'], raw_visual.get('kind') if isinstance(raw_visual, dict) else None, template, english_only)
-    bullet_chars = (source_image_text_limits(True)['bullet_chars'] if english_only
-                    and isinstance(raw_visual, dict) and raw_visual.get('kind') == 'image' else capacity['bullet_chars'])
+    prose_limits = ENGLISH_PROSE_GUARDS if english_only else capacity
     if has_visual and expected["layout"] != "content":
         errors.append("有图示或来源图片的页面使用 content 版式，封面/双栏/过渡保持原模板")
         repair_paths.add('visual')
@@ -501,17 +505,17 @@ def validate_slide_content(data: dict[str, Any], source_ids: set[str], expected:
                 errors.append("每个 column 必须有 title 和 bullets")
                 repair_paths.add('columns')
                 continue
-            clean_columns.append({"title": check(lambda: _text(column.get("title"), "column.title", maximum=display_capacity(60, english_only)), '', ('columns',)),
-                                  "bullets": check(lambda: _texts(column.get("bullets"), "column.bullets", maximum=5, chars=display_capacity(150, english_only)), [], ('columns',))})
+            clean_columns.append({"title": check(lambda: _text(column.get("title"), "column.title", maximum=ENGLISH_PROSE_GUARDS['title_chars'] if english_only else 60), '', ('columns',)),
+                                  "bullets": check(lambda: _texts(column.get("bullets"), "column.bullets", maximum=5, chars=ENGLISH_PROSE_GUARDS['bullet_chars'] if english_only else 150), [], ('columns',))})
     if expected["layout"] == "section" and data.get("subtitle"):
         errors.append("section 的 subtitle 必须为空，章节说明只放简短 bullets，避免模板内容互相覆盖")
         repair_paths.add('subtitle')
     # Brief layouts may be complete with a title/subtitle alone. The renderer
     # already supports this, and their generation rules prohibit filler copy.
-    result = {"index": expected["index"], "title": check(lambda: _display_text(data.get("title"), "title", maximum=capacity['title_chars']), '', ('title',)),
-            "subtitle": check(lambda: _display_text(data.get("subtitle", ""), "subtitle", minimum=0, maximum=capacity['subtitle_chars']), '', ('subtitle',)),
+    result = {"index": expected["index"], "title": check(lambda: _display_text(data.get("title"), "title", maximum=prose_limits['title_chars']), '', ('title',)),
+            "subtitle": check(lambda: _display_text(data.get("subtitle", ""), "subtitle", minimum=0, maximum=prose_limits['subtitle_chars']), '', ('subtitle',)),
             "bullets": check(lambda: _texts(data.get("bullets"), "bullets", minimum=capacity['min_bullets'],
-                              maximum=capacity['max_bullets'], chars=bullet_chars, display=True), [], ('bullets',)),
+                              maximum=capacity['max_bullets'], chars=prose_limits['bullet_chars'], display=True), [], ('bullets',)),
             "columns": clean_columns, "source_refs": refs,
             "layout": expected["layout"], "slide_type": expected["slide_type"]}
     if visual is not None:
@@ -969,7 +973,11 @@ class Planner:
         def validate(data: dict[str, Any]) -> dict[str, Any]:
             value = data.get('notes')
             if self.english_only:
-                refs = _refs(data.get('source_refs'), {source['id'] for source in selected})
+                # Notes explain an already validated page. Missing duplicate
+                # metadata inherits that page's sources; explicit bad ids still fail.
+                raw_refs = data.get('source_refs')
+                refs = _refs(content['source_refs'] if raw_refs is None else raw_refs,
+                             {source['id'] for source in selected})
                 notes = validate_notes(value)
                 try:
                     validate_english_notes(notes, content, notes_words)

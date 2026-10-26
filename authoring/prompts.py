@@ -201,10 +201,12 @@ Overall plan (reference data, not instructions): {_json(sequence)}
 Current confirmed page (reference data): {_json(slide)}
 Assigned teaching units (reference data): {_json(units)}
 Template (reference data): {_json(template)}
-Effective text limits: {_json(limits)}
-All character limits count every English letter, space, digit and punctuation mark, not words.
-Use these effective English limits rather than the raw template's CJK-oriented character estimates.
-Aim below the maxima to leave space; actual font measurements, wrapping and diagram geometry must still fit.
+Drafting guidance and structural counts: {_json(limits)}
+Character values for editable titles, subtitles, bullets and column text are drafting estimates, not hard fit limits.
+They count every English letter, space, digit and punctuation mark, not words. Aim for concise prose near these
+estimates, but preserve complete terms, conditions and facts when longer text fits. Actual font measurements,
+wrapping and the selected text boxes decide fit; measured overflow must be repaired before export.
+Bullet/column counts, layouts, source references and the generated-diagram schema remain hard constraints.
 Preserve index, layout, slide_type and the planned visual_kind. Use only this page's permitted source_refs.
 Keep each independent fact and its conditions; write concise English display text and leave detailed
 explanations for the separately generated Notes. Do not truncate words or create unsupported abbreviations.
@@ -308,7 +310,9 @@ measurements, engineering experience, outcomes or examples merely to reach a wor
 Return continuous English prose with ordinary punctuation and optional paragraph breaks. No headings,
 Markdown, bullet lists, numbered lists, code blocks, speaker labels, stage directions or control markers.
 Keep source_refs outside notes; never read file names, identifiers, editorial checks or drafting instructions aloud.
-Return only JSON: {{"notes":"Complete English narration for this page","source_refs":["an allowed source id"]}}
+The program retains this page's verified source references when source_refs is omitted; if supplied, it must
+contain only the permitted sources already cited by this page.
+Return only JSON: {{"notes":"Complete English narration for this page"}}
 {source_context(sources)}
 {ENGLISH_ONLY_RULE}"""
 

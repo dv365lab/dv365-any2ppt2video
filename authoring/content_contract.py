@@ -5,6 +5,10 @@
 OUTLINE_POINT_CHARS = 500
 OUTLINE_VISUAL_GOAL_CHARS = 500
 
+# These are input-size guards, not claims about what fits a template. English
+# editable prose is accepted only after the renderer measures its actual box.
+ENGLISH_PROSE_GUARDS = {'title_chars': 300, 'subtitle_chars': 1000, 'bullet_chars': 500}
+
 
 def source_image_text_limits(english_only=False):
     """Schema guards, separate from drafting estimates and measured layout.
