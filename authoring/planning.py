@@ -10,7 +10,7 @@ import uuid
 from .llm import LLMClient, LLMError, StructuredOutputError
 from .content_contract import (page_text_limits, normalize_outline_layout, comparison_reflow_rules,
                                image_reflow_rules, OUTLINE_POINT_CHARS, OUTLINE_VISUAL_GOAL_CHARS,
-                               display_capacity, visual_text_limits, template_text_limits)
+                               display_capacity, visual_text_limits, template_text_limits, source_image_text_limits)
 from .prompts import (generation_system_prompt, adaptive_notes_prompt, digest_prompt,
                       slide_prompt, source_context, asset_catalog, display_language_rule)
 from .outline_detail import OUTLINE_DETAILS
@@ -183,6 +183,8 @@ def validate_visual(data: Any, source_ids: set[str], assets=None, *, english_onl
         raise ValueError("visual 必须为含有效 kind 的对象")
     kind = data["kind"]
     limits = visual_text_limits(english_only)
+    if kind == 'image' and english_only:
+        limits['caption_chars'] = source_image_text_limits(True)['caption_chars']
     if kind == "none":
         return {"kind": "none", "caption": _text(data.get("caption", ""), "visual.caption", minimum=0, maximum=limits['caption_chars'])}
     visual_errors, visual_paths = [], set()
@@ -336,12 +338,13 @@ def validate_template_content(slide: dict[str, Any], template: dict[str, Any] | 
     maximum = limits.get("max_bullets")
     if maximum is not None and len(slide["bullets"]) > maximum:
         fail(f"bullets 超出模板容量，最多 {maximum} 条，当前 {len(slide['bullets'])}", 'bullets')
-    maximum = limits.get("bullet_chars")
+    measured_image = english_only and (slide.get('visual') or {}).get('kind') == 'image'
+    maximum = None if measured_image else limits.get("bullet_chars")
     if maximum is not None and any(len(bullet) > maximum for bullet in slide["bullets"]):
         fail(f"每条 bullet 超出模板容量，最多 {maximum} 字符", 'bullets')
-    maximum = limits.get("bullet_chars_total", limits.get(f"{slide['layout']}_bullet_chars_total"))
+    maximum = None if measured_image else limits.get("bullet_chars_total", limits.get(f"{slide['layout']}_bullet_chars_total"))
     check_total(slide['bullets'], maximum, f"{slide['layout']} 页 bullets 合计（含分隔符）", 'bullets')
-    maximum = limits.get("subtitle_and_bullets_chars_total")
+    maximum = None if measured_image else limits.get("subtitle_and_bullets_chars_total")
     check_total(([slide['subtitle']] if slide.get('subtitle') else []) + slide['bullets'],
                 maximum, f"{slide['layout']} 页副标题与 bullets 合计", 'subtitle', 'bullets')
     maximum = limits.get("max_columns")
@@ -475,6 +478,8 @@ def validate_slide_content(data: dict[str, Any], source_ids: set[str], expected:
     # Capacity does not depend on the diagram already passing validation.
     has_visual = isinstance(raw_visual, dict) and raw_visual.get('kind') not in (None, 'none')
     capacity = page_text_limits(expected['layout'], raw_visual.get('kind') if isinstance(raw_visual, dict) else None, template, english_only)
+    bullet_chars = (source_image_text_limits(True)['bullet_chars'] if english_only
+                    and isinstance(raw_visual, dict) and raw_visual.get('kind') == 'image' else capacity['bullet_chars'])
     if has_visual and expected["layout"] != "content":
         errors.append("有图示或来源图片的页面使用 content 版式，封面/双栏/过渡保持原模板")
         repair_paths.add('visual')
@@ -506,7 +511,7 @@ def validate_slide_content(data: dict[str, Any], source_ids: set[str], expected:
     result = {"index": expected["index"], "title": check(lambda: _display_text(data.get("title"), "title", maximum=capacity['title_chars']), '', ('title',)),
             "subtitle": check(lambda: _display_text(data.get("subtitle", ""), "subtitle", minimum=0, maximum=capacity['subtitle_chars']), '', ('subtitle',)),
             "bullets": check(lambda: _texts(data.get("bullets"), "bullets", minimum=capacity['min_bullets'],
-                              maximum=capacity['max_bullets'], chars=capacity['bullet_chars'], display=True), [], ('bullets',)),
+                              maximum=capacity['max_bullets'], chars=bullet_chars, display=True), [], ('bullets',)),
             "columns": clean_columns, "source_refs": refs,
             "layout": expected["layout"], "slide_type": expected["slide_type"]}
     if visual is not None:
@@ -622,7 +627,8 @@ def bind_planned_asset(data: Any, expected: dict[str, Any], assets, template=Non
     if record is None or not isinstance(data, dict):
         return data
     limits = page_text_limits(expected.get("layout", "content"), "image", template, english_only)
-    data = {**data, "bullets": _split_long_bullets(data.get("bullets"), limits["bullet_chars"], limits["max_bullets"])}
+    if not english_only:
+        data = {**data, "bullets": _split_long_bullets(data.get("bullets"), limits["bullet_chars"], limits["max_bullets"])}
     allowed = [ref for ref in record.get("source_refs", []) if ref in expected.get("source_refs", [])]
     refs = data.get("source_refs") if isinstance(data.get("source_refs"), list) else []
     visual = data.get("visual") if isinstance(data.get("visual"), dict) else {}
@@ -636,7 +642,7 @@ def bind_planned_asset(data: Any, expected: dict[str, Any], assets, template=Non
     bound_data = {**data, "source_refs": list(dict.fromkeys([ref for ref in refs if isinstance(ref, str)] + allowed)),
                   "visual": bound}
     if english_only:
-        return _swap_image_caption(bound_data, limits, caption_chars=visual_text_limits(True)['caption_chars'])
+        return bound_data  # Actual English wrapping is measured before export.
     return _swap_image_caption(_reflow_image_labels(bound_data, limits), limits)
 
 

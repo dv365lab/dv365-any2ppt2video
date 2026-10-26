@@ -6,6 +6,16 @@ OUTLINE_POINT_CHARS = 500
 OUTLINE_VISUAL_GOAL_CHARS = 500
 
 
+def source_image_text_limits(english_only=False):
+    """Schema guards, separate from drafting estimates and measured layout.
+
+    English source diagrams often need a complete signal/order expression.
+    The renderer measures its actual font and available explanation panel;
+    these bounds only keep a model from returning a whole document as a label.
+    """
+    return {'bullet_chars': 500, 'caption_chars': 1000} if english_only else {'bullet_chars': 46, 'caption_chars': 80}
+
+
 def display_capacity(characters, english_only=False):
     """Latin text typically occupies less width than the CJK-sized estimates.
 
@@ -35,9 +45,11 @@ def template_text_limits(layout, template=None, english_only=False):
 
 def image_reflow_rules(limits, english_only=False):
     if english_only:
-        return (f"An image page has at most {limits['max_bullets']} English reading points, each at most "
-                f"{limits['bullet_chars']} characters, and an English caption of at most "
-                f"{visual_text_limits(True)['caption_chars']} characters. Reflow complete facts between them. "
+        return (f"An image page has at most {limits['max_bullets']} English reading points. Aim for about "
+                f"{limits['bullet_chars']} characters per point and "
+                f"{visual_text_limits(True)['caption_chars']} characters in its caption as drafting estimates. "
+                "Actual font measurements, wrapping and the available image/explanation region decide whether text fits; "
+                "a complete chain or condition may be longer when it fits. Reflow complete facts between them. "
                 "Preserve the complete original image and every independent fact, precise quantity, unit, "
                 "condition, label meaning and relationship. Source-image pixels may retain original labels; "
                 "all newly written text must be English. Do not truncate words or invent abbreviations.")

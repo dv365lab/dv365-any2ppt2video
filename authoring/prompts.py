@@ -123,7 +123,8 @@ provided facts. Do not invent measurements, clock cycles, waveforms or missing l
 negations, conditions, numerical precision and units intact. Layout is owned by the renderer.
 Visual pages use layout=content. Keep subtitle empty or within 45 characters. Architecture/flow/sequence/
 comparison pages have at most 2 supporting bullets of at most {limits['visual_bullet_chars']} characters each. Image pages have 2–4
-English reading points of at most {limits['image_bullet_chars']} characters each. Effective English template limits still apply.
+English reading points, normally around {limits['image_bullet_chars']} characters each. For source images these are drafting
+estimates: actual font measurements and wrapping decide fit, so preserve complete chains, labels and conditions.
 Architecture/flow: 2–6 nodes and 1–8 edges. Sequence: 2–4 participants and 1–6 interactions, no node detail.
 Node ids are unique English identifiers; labels have at most {limits['node_label_chars']} characters and details at most {limits['node_detail_chars']}.
 Edges contain from/to ids and a label of at most {limits['edge_label_chars']} characters. Self-loops are unsupported. Place internal
@@ -132,7 +133,8 @@ Comparison: exactly 2 columns, each with a title of at most {limits['column_titl
 characters each. Reflow additional complete facts into caption or supporting bullets while preserving
 both subjects and their conditions. Use concise English terms; do not translate terms into another language.
 All non-none visuals need source_refs drawn from the page's source_refs, plus kind, title (0–{limits['title_chars']} characters)
-and caption (0–{limits['caption_chars']} characters). Image needs a registered asset_id, never a path or URL. An empty asset catalog
+and caption (0–{limits['caption_chars']} characters for generated diagrams; a source-image caption may be longer when it fits).
+Image needs a registered asset_id, never a path or URL. An empty asset catalog
 means image is unavailable: reconstruct supported relationships with editable native diagrams or English text.
 If facts do not justify a visual, choose none; never substitute decorative boxes for actual relationships.
 No HTML, SVG, Mermaid, Python, JavaScript or executable output.
@@ -174,10 +176,13 @@ def _english_slide_prompt(outline, slide, sources, *, audience, template, requir
             f'This page displays the complete original source figure. visual.asset_id must remain {asset_id}. '
             'Keep visual.kind=image and visual.title="". visual.source_refs must use the bound figure references '
             f'{_json(visual_refs or example["source_refs"])}; keep them in the top-level source_refs too. '
-            f'Write 2–4 English reading points, each within {limits["bullet_chars"]} characters, '
+            f'Write 2–4 English reading points, aiming for about {limits["bullet_chars"]} characters each, '
             'plus an English caption explaining the figure. The original image may contain non-English text; '
             'translate its meaning only in these new explanations. Preserve the complete image and aspect ratio; '
             'the renderer chooses a suitable position beside or above the explanations. '
+            'Source-image point/caption character counts are drafting estimates, not reasons to delete or merge facts. '
+            'Keep complete priority chains, repeated labels, quantities and conditions; longer text may wrap when it fits '
+            'the actual font and available panel. A measured overflow must be repaired before export. '
             'Do not replace the image with nodes, edges or comparison columns. '
             'Use the literal transcription, source page text and checks for values, positions and meaning. '
             'Generated figure titles/descriptions are interpretations, not additional source evidence; '

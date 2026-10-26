@@ -15,7 +15,7 @@ from pptx.enum.shapes import MSO_CONNECTOR, MSO_SHAPE
 from pptx.enum.text import PP_ALIGN, MSO_ANCHOR
 from pptx.oxml.xmlchemy import OxmlElement
 from pptx.util import Inches, Pt
-from .content_contract import visual_text_limits
+from .content_contract import visual_text_limits, source_image_text_limits
 
 
 KINDS = ("architecture", "flow", "sequence", "comparison", "image", "none")
@@ -42,6 +42,8 @@ def validate_visual(value, assets=None, *, english_only=False):
         raise ValueError("图示 visual.kind 不受支持")
     kind = value["kind"]
     limits = visual_text_limits(english_only)
+    if kind == 'image' and english_only:
+        limits['caption_chars'] = source_image_text_limits(True)['caption_chars']
     if kind == "none":
         return None
     refs = value.get("source_refs")
