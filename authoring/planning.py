@@ -570,6 +570,26 @@ def _reflow_image_labels(data, limits):
     return {**data, 'bullets': result, 'visual': {**visual, 'caption': caption}}
 
 
+def _swap_image_caption(data, limits):
+    """Exchange one long point with a fitting caption without rewriting facts."""
+    bullets, visual = data.get('bullets'), data.get('visual')
+    if (not isinstance(bullets, list) or not 1 <= len(bullets) <= limits['max_bullets']
+            or not all(isinstance(text, str) for text in bullets)
+            or not isinstance(visual, dict)):
+        return data
+    caption = visual.get('caption')
+    if not isinstance(caption, str) or not 1 <= len(caption.strip()) <= limits['bullet_chars']:
+        return data
+    oversized = [index for index, text in enumerate(bullets)
+                 if len(text.strip()) > limits['bullet_chars']]
+    if len(oversized) != 1 or len(bullets[oversized[0]].strip()) > 80:
+        return data
+    index = oversized[0]
+    swapped = list(bullets)
+    swapped[index] = caption
+    return {**data, 'bullets': swapped, 'visual': {**visual, 'caption': bullets[index]}}
+
+
 def bind_planned_asset(data: Any, expected: dict[str, Any], assets, template=None) -> Any:
     """The outline owns which original figure a page shows; keep it deterministic.
 
@@ -594,7 +614,7 @@ def bind_planned_asset(data: Any, expected: dict[str, Any], assets, template=Non
         bound.pop(key, None)
     bound_data = {**data, "source_refs": list(dict.fromkeys([ref for ref in refs if isinstance(ref, str)] + allowed)),
                   "visual": bound}
-    return _reflow_image_labels(bound_data, limits)
+    return _swap_image_caption(_reflow_image_labels(bound_data, limits), limits)
 
 
 def figure_image(slide: dict[str, Any], assets) -> dict[str, Any] | None:

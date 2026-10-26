@@ -82,6 +82,77 @@ class ImageContentRepairTests(unittest.TestCase):
         self.assertEqual(checked['bullets'][2:], before['bullets'][2:])
         self.assertEqual(self.candidate, before)
 
+    def test_full_image_page_swaps_one_long_bullet_with_short_caption_verbatim(self):
+        # The real page-10 failure returned the same 48-character sentence on
+        # both repair attempts, despite an available 80-character caption.
+        for membership in ('组内含', '组含'):
+            with self.subTest(membership=membership):
+                candidate = {**self.candidate, 'bullets': [
+                    '左侧分Master组（深蓝）和Slave组（绿色）',
+                    f'Master{membership}Master interface（浅蓝）与Slave interface（浅绿）',
+                    '两者以垂直灰线连接表示逻辑关系',
+                    '右侧列出四项写操作能力属性'],
+                    'visual': {**self.candidate['visual'], 'caption':
+                        'AXI写接口属性说明框图，展示Master与Slave接口分组及四项写操作能力属性定义'}}
+                before = copy.deepcopy(candidate)
+                client = LLMClient(LLMConfig(model='image-reflow', repair_retries=0, retries=0))
+                with patch.object(LLMClient, 'complete', return_value=json.dumps(candidate, ensure_ascii=False)) as complete:
+                    result = Planner(client, assets=self.assets).generate_slide_content(
+                        {'title': 'AXI写接口属性', 'slides': [self.page]}, self.page,
+                        [{'id': 'source1', 'text': json.dumps(candidate, ensure_ascii=False)}],
+                        template=self.template)
+                complete.assert_called_once()
+                self.assertEqual(result['bullets'], [candidate['bullets'][0],
+                    candidate['visual']['caption'], *candidate['bullets'][2:]])
+                self.assertEqual(result['visual']['caption'], candidate['bullets'][1])
+                self.assertEqual(result['visual']['asset_id'], 'figure1')
+                self.assertEqual(result['source_refs'], candidate['source_refs'])
+                self.assertCountEqual(result['bullets'] + [result['visual']['caption']],
+                                      candidate['bullets'] + [candidate['visual']['caption']])
+                self.assertEqual(candidate, before)
+
+    def test_caption_swap_rejects_content_that_cannot_fit_without_removing_text(self):
+        for bullets, caption, template in (
+                (['内容'] * 3 + ['字' * 81], '原图', self.template),
+                (['内容'] * 3 + ['字' * 48], '注' * 47, self.template),
+                (['内容'] * 2 + ['字' * 48] * 2, '原图', self.template),
+                (['内容'] * 3 + ['字' * 48], '注' * 29, {'limits': {'bullet_chars': 28}})):
+            with self.subTest(bullets=bullets, caption=caption):
+                candidate = {**self.candidate, 'bullets': bullets,
+                             'visual': {**self.candidate['visual'], 'caption': caption}}
+                result = bind_planned_asset(candidate, self.page, self.assets, template)
+                self.assertEqual(result['bullets'], bullets)
+                self.assertEqual(result['visual']['caption'], caption)
+                with self.assertRaises(StructuredOutputError):
+                    self.validate(result, template)
+
+    def test_three_point_image_page_swaps_long_sentence_without_waiting_for_model_repair(self):
+        sentences = [
+            '左侧 Master 主组含 Master interface 与 Slave interface 两个模块，两者以灰色竖线连接表示逻辑关系',
+            '左侧 Master 组含 Master interface 与 Slave interface，两者以灰色竖线连接',
+            '左侧 Master 组含 Master interface 与 Slave interface，以灰色竖线连接',
+        ]
+        for sentence in sentences:
+            with self.subTest(sentence=sentence):
+                candidate = {**self.candidate, 'bullets': [sentence,
+                    '左侧并列 Slave 从组标签，按接口角色分为 Master 与 Slave 两组',
+                    '右侧展示四项写操作能力属性，用青色箭头形背景标注英文定义'],
+                    'visual': {**self.candidate['visual'], 'caption':
+                        'AXI 写接口属性说明框图，展示 Master/Slave 接口分组与四项写操作能力定义'}}
+                before = copy.deepcopy(candidate)
+                client = LLMClient(LLMConfig(model='image-reflow', repair_retries=0, retries=0))
+                with patch.object(LLMClient, 'complete', return_value=json.dumps(candidate, ensure_ascii=False)) as complete:
+                    result = Planner(client, assets=self.assets).generate_slide_content(
+                        {'title': 'AXI写接口属性', 'slides': [self.page]}, self.page,
+                        [{'id': 'source1', 'text': json.dumps(candidate, ensure_ascii=False)}],
+                        template=self.template)
+                complete.assert_called_once()
+                self.assertEqual(result['bullets'], [candidate['visual']['caption'], *candidate['bullets'][1:]])
+                self.assertEqual(result['visual']['caption'], sentence)
+                self.assertCountEqual(result['bullets'] + [result['visual']['caption']],
+                                      candidate['bullets'] + [candidate['visual']['caption']])
+                self.assertEqual(candidate, before)
+
     def test_literal_lists_and_insufficient_caption_space_are_not_rewritten(self):
         for bullet, caption in (("常量：1'b0、2'b00、" + '0' * 46, '原图'),
                                 ('接口：A(a、b)、' + 'c' * 46, '原图'),
