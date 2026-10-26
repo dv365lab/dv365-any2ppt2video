@@ -68,6 +68,7 @@ class EnglishWorkflowTests(unittest.TestCase):
                        self.planner.return_value.generate_notes):
             self.assertTrue(all(call.kwargs['language'] == 'en-US' for call in method.call_args_list))
         self.assertTrue(self.render.call_args.kwargs['english_only'])
+        self.assertTrue(self.render.call_args.kwargs['preserve_template_branding'])
         self.video.assert_not_called()
         self.avatar.assert_not_called()
 

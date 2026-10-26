@@ -57,7 +57,12 @@ class EnglishLanguageAuditor:
         def validate(data):
             results = data.get('fields') if isinstance(data, dict) else None
             if not isinstance(results, list) or len(results) != len(fields):
-                raise ValueError('Language audit fields must cover every supplied field exactly once')
+                received = ([item.get('field') if isinstance(item, dict) else type(item).__name__
+                             for item in results] if isinstance(results, list) else type(results).__name__)
+                raise ValueError('Language audit fields must cover every supplied field exactly once. '
+                    f'Expected exactly {len(fields)} names: {json.dumps(sorted(fields), ensure_ascii=False)}; '
+                    f'received: {json.dumps(received, ensure_ascii=False)}. '
+                    'Return one item per field, not one item per paragraph, word or code fragment.')
             seen = set()
             for result in results:
                 if not isinstance(result, dict):
@@ -70,7 +75,12 @@ class EnglishLanguageAuditor:
                 seen.add(field)
             return {'fields': [{'field': item['field'], 'english': item['english']} for item in results]}
 
-        response = self.client.generate_json(_SYSTEM, _RULES + json.dumps(fields, ensure_ascii=False), validate)
+        prompt = (_RULES + json.dumps(fields, ensure_ascii=False) +
+                  '\nRequired output field names (copy exactly, one result for each): ' +
+                  json.dumps(list(fields), ensure_ascii=False) +
+                  f'\nThe fields array must have exactly {len(fields)} items. Set each english boolean from the text, '
+                  'and do not split a field into multiple results.')
+        response = self.client.generate_json(_SYSTEM, prompt, validate)
         # Semantic False is a final classification, not a schema error to repair
         # by asking the auditor for a more agreeable answer.
         result = validate(response)

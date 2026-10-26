@@ -30,6 +30,12 @@ class EnglishLanguageTests(unittest.TestCase):
         self.assertEqual(raised.exception.repair_paths, ('bullets', 'title'))
         self.assertEqual(complete.call_count, 1)  # False classifications must not be repaired into True.
 
+    def test_schema_retry_names_the_exact_missing_fields(self):
+        with patch.object(LLMClient, 'complete', side_effect=['{"fields":[]}', self.reply(template=True)]) as complete:
+            EnglishLanguageAuditor(self.client()).check({'template': 'English template wording.'})
+        self.assertIn('Expected exactly 1 names: ["template"]', complete.call_args_list[1].args[1])
+        self.assertIn('one item per field', complete.call_args_list[1].args[1])
+
     def test_nested_visible_fields_map_to_the_correct_patch_roots(self):
         fields = {'columns[0].title': 'Entrée', 'visual.nodes[1].label': 'Solicitud',
                   'visual.edges[0].label': 'Recevoir', 'visual.caption': 'Une requête', 'notes': 'Hola amigos.'}

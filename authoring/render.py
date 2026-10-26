@@ -328,6 +328,26 @@ def _fill_placeholders(slide, item, index):
             _set_text(shape, content, label=f"第 {index} 页正文")
 
 
+def _write_notes(page, text):
+    notes = page.notes_slide
+    if notes.notes_text_frame is None:
+        # Some native templates have a Notes master without BODY placeholders.
+        # Add the body on this generated page, leaving the master untouched.
+        shapes = notes.shapes
+        used = {shape.placeholder_format.idx for shape in shapes if shape.is_placeholder}
+        idx = next(value for value in range(len(used) + 1) if value not in used)
+        shapes._spTree.add_placeholder(shapes._next_shape_id, 'Notes Placeholder',
+                                      PP_PLACEHOLDER.BODY, 'horz', 'full', idx)
+        size = page.part.package.presentation_part._element.find(
+            '{http://schemas.openxmlformats.org/presentationml/2006/main}notesSz')
+        width, height = ((int(size.get('cx')), int(size.get('cy'))) if size is not None
+                         else (Inches(7.5), Inches(10)))
+        body = notes.notes_placeholder
+        body.left, body.top = width // 10, height // 2
+        body.width, body.height = width * 8 // 10, height * 4 // 10
+    notes.notes_text_frame.text = text
+
+
 def _build_template(slides, template, assets=None, *, english_only=False):
     inspect_template(template)
     deck = open_template(template)
@@ -367,7 +387,7 @@ def _build_template(slides, template, assets=None, *, english_only=False):
                     body.text_frame.paragraphs[0].space_after = Pt(3)
                     _set_text(body, item["bullets"], label=f"第 {index} 页正文", size=12)
             draw_visual(page, visual, box, assets)
-        page.notes_slide.notes_text_frame.text = _notes(item)
+        _write_notes(page, _notes(item))
     for slide_id in source_ids:
         deck.part.drop_rel(slide_id.rId)
         deck.slides._sldIdLst.remove(slide_id)
@@ -520,7 +540,8 @@ def _render_builtin(slides, output, theme, assets=None, *, english_only=False):
     _build_builtin(slides, theme, assets, english_only=english_only).save(output)
 
 
-def validate_page_layout(item, template=None, assets=None, *, english_only=False, verified_english_images=None):
+def validate_page_layout(item, template=None, assets=None, *, english_only=False, verified_english_images=None,
+                         preserve_template_branding=False):
     """Check one content page before requesting its Notes, without writing files.
 
     Uses exactly the native template/body/visual construction used at export.
@@ -537,7 +558,8 @@ def validate_page_layout(item, template=None, assets=None, *, english_only=False
     else:
         deck = _build_builtin(slides, str(template or "clean"), assets, english_only=english_only)
     if english_only:
-        _prepare_english_deck(deck, slides, template, slides[0]['title'], verified_english_images, assets=assets)
+        _prepare_english_deck(deck, slides, template, slides[0]['title'], verified_english_images, assets=assets,
+                              preserve_template_branding=preserve_template_branding)
 
 
 def _master_export(slides, output, template, master_root, build, assets=None, *, english_only=False):
@@ -597,9 +619,11 @@ def _delivery_check(path, notify):
     return report
 
 
-def _english_deck_check(deck, document_title, verified_english_images=None, source_images=None):
+def _english_deck_check(deck, document_title, verified_english_images=None, source_images=None, *,
+                         preserve_template_branding=False):
     """Audit rendered text plus inherited layers before publishing strict English."""
     from .english import english_text_errors
+    from .english_template import branding_text_nodes
 
     errors = english_text_errors(document_title, 'document_title')
     verified = set(verified_english_images or ())
@@ -634,7 +658,10 @@ def _english_deck_check(deck, document_title, verified_english_images=None, sour
                     allowed_source = expected is not None and expected == (properties[0].get('name'), digest)
             if rel is None or rel.is_external or (digest not in verified and not allowed_source):
                 errors.append(f'{label} 包含未经全英文核验的图片，请先确认模板图片中文字全部为英文')
+        branding = branding_text_nodes(part._element) if preserve_template_branding else set()
         for node in part._element.xpath('.//a:t'):
+            if node in branding:
+                continue
             errors.extend(english_text_errors(node.text or '', label))
         if part._element.tag.endswith('}chartSpace'):
             for node in part._element.xpath('.//c:v'):
@@ -695,7 +722,16 @@ def _source_image_allowances(deck, slides, template, assets):
     return allowed
 
 
-def _prepare_english_deck(deck, slides, template, document_title, verified_english_images=None, *, assets=None):
+def _prepare_english_deck(deck, slides, template, document_title, verified_english_images=None, *, assets=None,
+                          preserve_template_branding=False):
+    from .english import validate_english_content, english_text_errors
+    for item in slides:
+        # Brand exemptions apply to inherited template furniture, never to
+        # newly generated lesson text even when its shape has a brand name.
+        validate_english_content(item)
+        errors = english_text_errors(item['notes'], 'notes')
+        if errors:
+            raise ValueError('\n'.join(errors))
     source_images = _source_image_allowances(deck, slides, template, assets or {})
     if (template is not None and str(template) not in BUILTIN_TEMPLATES
             and inspect_template(template)['profile'] == 'xhs-v5'):
@@ -705,11 +741,12 @@ def _prepare_english_deck(deck, slides, template, document_title, verified_engli
                           label='Section number', size=18)
     for page, item in zip(deck.slides, slides):
         page.notes_slide.notes_text_frame.text = _notes(item, english_only=True)
-    _english_deck_check(deck, document_title, verified_english_images, source_images)
+    _english_deck_check(deck, document_title, verified_english_images, source_images,
+                        preserve_template_branding=preserve_template_branding)
 
 
 def render_deck(slides, output, *, template=None, master_root=None, build=None, assets=None, document_title=None,
-                progress=None, english_only=False, verified_english_images=None):
+                progress=None, english_only=False, verified_english_images=None, preserve_template_branding=False):
     """Atomically publish a PPTX. Failed validation leaves any old output intact.
 
     A supplied PPTX/POTX selects native template filling. A built-in preset plus
@@ -744,7 +781,8 @@ def render_deck(slides, output, *, template=None, master_root=None, build=None, 
         if len(deck.slides) != len(slides) or any(not page.notes_slide.notes_text_frame.text.strip() for page in deck.slides):
             raise RuntimeError("生成 PPTX 的页数或 Notes 校验失败")
         if english_only:
-            _prepare_english_deck(deck, slides, template, document_title, verified_english_images, assets=assets)
+            _prepare_english_deck(deck, slides, template, document_title, verified_english_images, assets=assets,
+                                  preserve_template_branding=preserve_template_branding)
         missing = missing_fonts(deck)
         for family, pages in missing.items():
             notify(f"字体未安装：{family}（第 {'、'.join(map(str, pages))} 页使用）。PowerPoint 会用其他字体代替，"

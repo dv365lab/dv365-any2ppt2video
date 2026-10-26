@@ -356,10 +356,11 @@ def run_workflow(sources, output=None, *, template, landppt_root=None,
                                reasoning_effort='low')
         english_auditor = EnglishLanguageAuditor(LLMClient(audit_config, progress=emit),
                                                 cache_dir=work / 'english_language')
-        verify_template_text(template, english_auditor)
+        verify_template_text(template, english_auditor, preserve_branding=True)
         verified = verify_template_images(template, LLMClient(configs['slide_generation'], progress=emit),
-                                          work / 'english_template', progress=emit)
-        english_render_options = {'english_only': True, 'verified_english_images': verified}
+                                          work / 'english_template', progress=emit, preserve_branding=True)
+        english_render_options = {'english_only': True, 'verified_english_images': verified,
+                                  'preserve_template_branding': True}
         english_planner_options = {'english_only': True, 'english_auditor': english_auditor}
     active_model = configs['outline']
     emit(f'本项目大模型：{active_model.provider} / {active_model.model}；新内容通过模型生成，已有模型结果会明确提示缓存复用。')
