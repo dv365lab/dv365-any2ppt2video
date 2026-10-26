@@ -161,6 +161,14 @@ def build_pron_patterns(pron_map, *, rules=None):
         if re.fullmatch(r'[A-Za-z0-9]+', term):
             expression = rf'(?<![A-Za-z0-9]){expression}(?![A-Za-z0-9])'
         patterns.append((re.compile(expression, 0 if case_sensitive else re.I), replacement))
+    # A word-reading exception such as AMBA -> Amba also owns its numbered
+    # versions. Keep exact version entries/custom regex ahead of this fallback,
+    # and keep explicit initialisms (AXI -> A X I) on their existing path.
+    for term, replacement in sorted(normalized.values(), key=lambda item: -len(item[0])):
+        if (isinstance(replacement, str) and re.fullmatch(r'[A-Za-z]+', term)
+                and replacement.casefold() == term.casefold()):
+            expression = rf'(?<![A-Za-z0-9_]){re.escape(term)}(?=[0-9])(?![0-9.]*[A-Za-z_])'
+            patterns.append((re.compile(expression, 0 if case_sensitive else re.I), replacement + ' '))
     if settings['spell_uppercase_acronyms']:
         patterns.append((ACRONYM_RE, lambda match: ' '.join(DIGITS.get(c, c) for c in match.group())
                          if sum(c.isalpha() for c in match.group()) >= 2 else match.group()))

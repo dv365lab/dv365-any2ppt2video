@@ -92,7 +92,7 @@
     "SEQ": "Sequential",
     "iff": "if",
     "ARM": "ARM",
-    "AMBA": "AMBA",
+    "AMBA": "Amba",
     "SRAM": "S RAM",
     "NoC": "NoC"
   },
