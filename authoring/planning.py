@@ -10,7 +10,7 @@ import uuid
 from .llm import LLMClient, LLMError, StructuredOutputError
 from .content_contract import page_text_limits, normalize_outline_layout, comparison_reflow_rules, image_reflow_rules
 from .prompts import (generation_system_prompt, adaptive_notes_prompt, digest_prompt,
-                      slide_prompt, source_context, asset_catalog)
+                      slide_prompt, source_context, asset_catalog, display_language_rule)
 from .outline_detail import OUTLINE_DETAILS
 
 LAYOUTS = {"cover", "content", "two_column", "section", "closing"}
@@ -607,6 +607,27 @@ def figure_image(slide: dict[str, Any], assets) -> dict[str, Any] | None:
     return None
 
 
+def _validate_body_language(data, language):
+    """Catch whole English prose bodies in Chinese tasks, not technical labels."""
+    if not str(language or '').lower().startswith('zh'):
+        return
+    bullets = data['bullets']
+    if any(re.search(r'[\u3400-\u9fff]', text) for text in bullets):
+        return
+    prose = [text for text in bullets
+             if len(re.findall(r'\b[A-Za-z]+\b', text)) >= 5
+             and len(re.findall(r'\b[a-z]{2,}\b', text)) >= 3
+             and not re.search(r'''[`'"\\]|://|[A-Za-z]:/|(?:^|\s)\.{0,2}/''', text)]
+    if prose:
+        paths = ['bullets']
+        if (not re.search(r'[\u3400-\u9fff]', data['title'])
+                and len(re.findall(r'\b[A-Za-z]+\b', data['title'])) >= 2):
+            paths.append('title')
+        raise StructuredOutputError(display_language_rule(language) +
+            ' 当前 bullets 仍是整句英文叙述；请用指定中文语言表达同一事实并满足本页字符容量。',
+            paths, repair_base=data)
+
+
 def _content_repair_context(outline, slide, sources, *, audience, language, template,
                             requirements, visuals, assets):
     """Keep current-page evidence and constraints, not the complete deck plan."""
@@ -619,7 +640,8 @@ def _content_repair_context(outline, slide, sources, *, audience, language, temp
         '只修复当前页面反馈指出的字段，保留本页任务、事实、数字精度、单位、条件、限制和关系方向；'
         '不扩展到其他页面，不新增内容，不生成 notes。\n'
         f'受众：{audience or "一般听众"}；语言：{language}\n'
-        '用户要求：' + json.dumps(requirements or '遵循已确认大纲', ensure_ascii=False) + '\n'
+        + display_language_rule(language) + '\n'
+        + '用户要求：' + json.dumps(requirements or '遵循已确认大纲', ensure_ascii=False) + '\n'
         '本页生效文字容量：' + json.dumps(limits, ensure_ascii=False) + '\n'
         '模板边界：' + json.dumps(template or {}, ensure_ascii=False) + '\n'
         '字符数按完整字符串计算，英文每个字母、数字、空格与标点各计 1 字符。'
@@ -659,9 +681,18 @@ class Planner:
         if progress is not None and isinstance(client, LLMClient):
             client.progress = self.progress
 
-    def _validate_content(self, data, source_ids, expected, template, *, repair_context=None):
+    def _validate_content(self, data, source_ids, expected, template, *, repair_context=None, language=None,
+                          bullet_count=None):
         try:
-            return self._checked_content(data, source_ids, expected, template)
+            if (bullet_count is not None and isinstance(data.get('bullets'), list)
+                    and len(data['bullets']) != bullet_count):
+                raise StructuredOutputError(
+                    f'本轮仅修复单条文字容量，bullets 必须保留原有 {bullet_count} 条并逐条对应，'
+                    f'当前 {len(data["bullets"])} 条；不要为缩短文本删除原有结论或合并独立要点',
+                    ('bullets',), repair_base=data)
+            result = self._checked_content(data, source_ids, expected, template)
+            _validate_body_language(result, language)
+            return result
         except (ValueError, TypeError) as exc:
             if isinstance(exc, StructuredOutputError):
                 if repair_context is not None:
@@ -806,9 +837,24 @@ class Planner:
             template=template or {}, requirements=requirements, visuals=self.visuals, assets=self.assets)
         figure = figure_image(slide, self.assets) if self.visuals == "auto" else None
         options = {"images": [figure["path"]]} if figure else {}
-        return self.client.generate_json(generation_system_prompt(), prompt, lambda data:
-            self._validate_content(data, {source["id"] for source in selected}, slide, template,
-                                   repair_context=repair_context), **options)
+        bullet_count = None
+        limits = page_text_limits(slide['layout'], slide.get('visual_kind') if self.visuals == 'auto' else None, template)
+
+        def validate(data):
+            nonlocal bullet_count
+            try:
+                return self._validate_content(data, {source['id'] for source in selected}, slide, template,
+                    repair_context=repair_context, language=language, bullet_count=bullet_count)
+            except StructuredOutputError as exc:
+                bullets = data.get('bullets')
+                if (bullet_count is None and '位置 bullets[' in str(exc) and isinstance(bullets, list)
+                        and limits['min_bullets'] <= len(bullets) <= limits['max_bullets']):
+                    bullet_count = len(bullets)
+                if bullet_count is not None:
+                    exc.repair_context = repair_context + f'\n本轮 bullets 保持原有 {bullet_count} 条，逐条对应翻译或改写，完整保留各条事实。'
+                raise
+
+        return self.client.generate_json(generation_system_prompt(), prompt, validate, **options)
 
     def generate_notes(self, outline: dict[str, Any], slide: dict[str, Any], sources: list[dict[str, Any]], *,
                        audience: str = "", language: str = "zh-CN", requirements: str = "",

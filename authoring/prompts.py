@@ -42,6 +42,18 @@ def _json(value: Any) -> str:
     return json.dumps(value, ensure_ascii=False, indent=2)
 
 
+def display_language_rule(language):
+    code = str(language or '').lower().replace('_', '-')
+    if code.startswith('zh'):
+        name = '繁体中文' if any(part in code.split('-') for part in ('tw', 'hk', 'hant')) else '简体中文'
+        return (f'本页解释性正文必须使用{name}；英文大纲和英文资料只提供事实依据，不能决定输出语言。'
+                '将完整英文解释句准确译为中文，保留必要的英文术语、信号名、代码、数值、单位和限定条件；'
+                '按原要点逐条对照翻译，保留每条的全部并列机制及附带条件，'
+                '包括 and/with 引出的成分；不要把翻译变成只留主干的摘要。'
+                '不能为保留原文措辞而持续缩写英文句子，也不能截断单词或删除独立事实。')
+    return f'本页解释性正文使用 {language}；保持指定输出语言，不跟随资料或大纲的语言切换。'
+
+
 def _figure_facts(figure: dict[str, Any] | None) -> str:
     """Cell-level facts of an original figure (data, not instructions)."""
     if not figure or not (figure.get('transcription') or figure.get('checks')):
@@ -292,6 +304,7 @@ def slide_prompt(outline: dict[str, Any], slide: dict[str, Any], sources: list[d
 
 演示标题：{outline['title']}
 受众：{audience or '一般听众'}；语言：{language}
+{display_language_rule(language)}
 全稿内容规划：{_json(sequence)}
 全稿信息用于确定讲解边界和跨页节奏，不扩大本页允许的事实来源；相邻页面避免重复解释，连续对照内容可保持同一结构。
 本页已确认的大纲：{_json(slide)}
