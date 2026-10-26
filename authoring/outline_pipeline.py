@@ -366,6 +366,9 @@ def validate_structure(value):
 def call_stage(planner, prompt, validator, *, stage, system=None):
     """Use existing bounded JSON repair, then actually invoke the backup prompt once."""
     system = system or generation_system_prompt()
+    if getattr(planner, 'english_only', False) is True:
+        from .prompts import ENGLISH_ONLY_RULE
+        system += '\n\n' + ENGLISH_ONLY_RULE
     try:
         return planner.client.generate_json(system, prompt, validator, repair_prompt=repair_prompt)
     except LLMStructuredOutputError as error:

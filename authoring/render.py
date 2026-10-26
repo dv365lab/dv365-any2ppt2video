@@ -10,6 +10,7 @@ from copy import deepcopy
 from dataclasses import dataclass
 from html import escape
 import json
+import hashlib
 import os
 from pathlib import Path
 import re
@@ -115,10 +116,11 @@ def _image_layout(item, region, assets, *, side_width, line_height, gap, padding
     return dict(visual, title=""), picture, text, arrangement
 
 
-def _notes(item):
+def _notes(item, *, english_only=False):
     # Hash-prefixed provenance is visible for review but ignored by ppt2video TTS.
     refs = list(dict.fromkeys(item["source_refs"] + (item["visual"]["source_refs"] if item.get("visual") else [])))
-    return item["notes"] + "".join("\n# 来源：" + ref.replace("\n", " ") for ref in refs)
+    prefix = '\n# Source: ' if english_only else '\n# 来源：'
+    return item["notes"] + "".join(prefix + ref.replace("\n", " ") for ref in refs)
 
 
 def _mark_title(shape):
@@ -507,7 +509,7 @@ def _render_builtin(slides, output, theme, assets=None):
     _build_builtin(slides, theme, assets).save(output)
 
 
-def validate_page_layout(item, template=None, assets=None):
+def validate_page_layout(item, template=None, assets=None, *, english_only=False, verified_english_images=None):
     """Check one content page before requesting its Notes, without writing files.
 
     Uses exactly the native template/body/visual construction used at export.
@@ -516,13 +518,15 @@ def validate_page_layout(item, template=None, assets=None):
     """
     candidate = dict(item)
     if not candidate.get("notes"):
-        candidate["notes"] = "内部布局校验，不保存。"
+        candidate["notes"] = 'Internal layout validation.' if english_only else '内部布局校验，不保存。'
     assets = assets or {}
     slides = _normalize([candidate], assets)
     if template is not None and str(template) not in BUILTIN_TEMPLATES:
-        _build_template(slides, template, assets)
+        deck = _build_template(slides, template, assets)
     else:
-        _build_builtin(slides, str(template or "clean"), assets)
+        deck = _build_builtin(slides, str(template or "clean"), assets)
+    if english_only:
+        _prepare_english_deck(deck, slides, template, slides[0]['title'], verified_english_images)
 
 
 def _master_export(slides, output, template, master_root, build, assets=None):
@@ -582,8 +586,65 @@ def _delivery_check(path, notify):
     return report
 
 
+def _english_deck_check(deck, document_title, verified_english_images=None):
+    """Audit rendered text plus inherited layers before publishing strict English."""
+    from .english import english_text_errors
+
+    errors = english_text_errors(document_title, 'document_title')
+    verified = set(verified_english_images or ())
+    seen = set()
+    parts = []
+    for number, page in enumerate(deck.slides, 1):
+        parts.extend(((f'Slide {number}', page.part),
+                      (f'Slide {number} layout', page.slide_layout.part),
+                      (f'Slide {number} master', page.slide_layout.slide_master.part),
+                      (f'Slide {number} Notes', page.notes_slide.part)))
+        for rel in page.notes_slide.part.rels.values():
+            if rel.reltype.endswith('/notesMaster'):
+                parts.append((f'Slide {number} Notes master', rel.target_part))
+    for label, part in parts:
+        key = str(part.partname)
+        if key in seen:
+            continue
+        seen.add(key)
+        # Audit the actual embedded bytes, including inherited/background
+        # pictures; a filename or a template's claimed language is insufficient.
+        for node in part._element.xpath('.//a:blip'):
+            rid = node.get('{http://schemas.openxmlformats.org/officeDocument/2006/relationships}embed')
+            rel = part.rels.get(rid) if rid else None
+            if (rel is None or rel.is_external
+                    or hashlib.sha256(rel.target_part.blob).hexdigest() not in verified):
+                errors.append(f'{label} 包含未经全英文核验的图片，请先确认模板图片中文字全部为英文')
+        for node in part._element.xpath('.//a:t'):
+            errors.extend(english_text_errors(node.text or '', label))
+        if part._element.tag.endswith('}chartSpace'):
+            for node in part._element.xpath('.//c:v'):
+                errors.extend(english_text_errors(node.text or '', label))
+            for node in part._element.xpath('.//c:numFmt'):
+                errors.extend(english_text_errors(node.get('formatCode', ''), label + ' number format'))
+        for rel in part.rels.values():
+            if rel.reltype.endswith('/chart') and not rel.is_external:
+                parts.append((label + ' chart', rel.target_part))
+    if errors:
+        raise ValueError('全英文 PPT 校验失败：' + '\n'.join(dict.fromkeys(errors)))
+
+
+def _prepare_english_deck(deck, slides, template, document_title, verified_english_images=None):
+    if any(item.get('visual') and item['visual'].get('kind') == 'image' for item in slides):
+        raise ValueError('全英文模式不直接复用来源图片，请依据资料生成英文可编辑图文')
+    if (template is not None and str(template) not in BUILTIN_TEMPLATES
+            and inspect_template(template)['profile'] == 'xhs-v5'):
+        for page, item in zip(deck.slides, slides):
+            if item['layout'] == 'section':
+                _set_text(content_shapes(page)[0], f"Section {item['section_number']:02d}",
+                          label='Section number', size=18)
+    for page, item in zip(deck.slides, slides):
+        page.notes_slide.notes_text_frame.text = _notes(item, english_only=True)
+    _english_deck_check(deck, document_title, verified_english_images)
+
+
 def render_deck(slides, output, *, template=None, master_root=None, build=None, assets=None, document_title=None,
-                progress=None):
+                progress=None, english_only=False, verified_english_images=None):
     """Atomically publish a PPTX. Failed validation leaves any old output intact.
 
     A supplied PPTX/POTX selects native template filling. A built-in preset plus
@@ -617,6 +678,8 @@ def render_deck(slides, output, *, template=None, master_root=None, build=None, 
         deck = Presentation(temporary)
         if len(deck.slides) != len(slides) or any(not page.notes_slide.notes_text_frame.text.strip() for page in deck.slides):
             raise RuntimeError("生成 PPTX 的页数或 Notes 校验失败")
+        if english_only:
+            _prepare_english_deck(deck, slides, template, document_title, verified_english_images)
         missing = missing_fonts(deck)
         for family, pages in missing.items():
             notify(f"字体未安装：{family}（第 {'、'.join(map(str, pages))} 页使用）。PowerPoint 会用其他字体代替，"

@@ -45,6 +45,8 @@ PPT Master 的完整 skill 与资源包也已导入。其信息关系、视觉�
 
 默认模板是 `F:\BaiduSyncdisk\自媒体素材\PPT模板\PPT-Template-XHS-CN-v5.pptx`，可更换 PPTX/POTX 或 `clean` / `dark` 内置模板。模板填充与内置模板渲染均由本项目执行，无需安装参考项目。
 
+需要英文成品时，在“生成到哪一步”选择 **“生成可编辑的PPT和详细备注（全英文）”**。该选项使用独立的“英文 PPT 模板”：留空使用内置英文版式，后续可选择英文 PPTX/POTX；原中文模板选择和缓存保留。PPT 展示文字与 Notes 按全英文生成，自适应正文讲稿通常以 600–1000 个英文词为指导，按内容复杂度详细解释。原图依据已核验文字重构为英文可编辑图文；英文模板的固定文字和 logo 也会检查，无法确认符合英文要求时拒绝使用。用法与边界见 [全英文 PPT 与 Notes](docs/AUTHORING.md#全英文-ppt-与-notes)。原有生成选项和默认行为不变。
+
 “图文示意图”默认自动：根据资料生成可编辑的架构图、流程图、交互顺序图和对比图，也可复用资料中的位图；PDF 中完整的框图、时序图、字节布局图等结构图会被原样裁剪到新 PPT（逐步展开的动画页自动合并、去掉激光笔红点），由视觉模型读图后配中文讲解要点和详细口播 Notes（详见 [docs/AUTHORING.md](docs/AUTHORING.md) “PDF 结构图”）。选择数字人阶段后，参考素材、位置、宽度比例和形状可直接调整。任务成功会显示中文总结和结果窗口，可打开实际生成的 PPT、视频或讲稿；失败、取消分别提示。
 
 “总页数”下方的 **讲解细度按钮** 默认“详细教学”，也可选择“简洁概览”。自动详细教学先识别讲解单元，再检查独立页面覆盖，避免把多步骤、案例和定位任务全部压进一页；适用于全部支持的输入材料。指定总页数仍优先，自动页数没有固定 24 页要求。
@@ -52,6 +54,9 @@ PPT Master 的完整 skill 与资源包也已导入。其信息关系、视觉�
 ```powershell
 # 自动页数、讲稿和图示；输出按大纲标题命名
 .venv\Scripts\python.exe materials2video.py "资料\课程说明.md" --stage ppt --slides auto --notes-words auto --visuals auto
+
+# 全英文可编辑 PPT 和详细 Notes，使用内置英文版式
+.venv\Scripts\python.exe materials2video.py "资料\课程说明.md" --stage ppt --english-only --slides auto --notes-words auto --template clean
 
 # 总页数和每页讲稿长度均自适应，生成模板 PPT 和 Notes
 .venv\Scripts\python.exe materials2video.py "资料\课程说明.md" -o outputs\course.pptx --stage ppt --slides auto --notes-words auto

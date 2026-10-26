@@ -12,6 +12,7 @@ from .content_contract import page_text_limits, normalize_outline_layout, compar
 from .prompts import (generation_system_prompt, adaptive_notes_prompt, digest_prompt,
                       slide_prompt, source_context, asset_catalog, display_language_rule)
 from .outline_detail import OUTLINE_DETAILS
+from .english import english_content_fields, validate_english_content, validate_english_notes
 
 LAYOUTS = {"cover", "content", "two_column", "section", "closing"}
 SLIDE_TYPES = {"title", "agenda", "transition", "content", "conclusion", "thankyou"}
@@ -686,10 +687,16 @@ def _content_repair_context(outline, slide, sources, *, audience, language, temp
 class Planner:
     def __init__(self, client: LLMClient, *, max_source_chars: int = 60000,
                  progress: Callable[[str], Any] | None = None, assets=None, visuals: str = "auto",
-                 content_validator: Callable[[dict[str, Any]], Any] | None = None, rejected_dir=None):
+                 content_validator: Callable[[dict[str, Any]], Any] | None = None, rejected_dir=None,
+                 english_only: bool = False, english_auditor=None):
         if not 4000 <= max_source_chars <= 1000000:
             raise ValueError("max_source_chars 必须在 4000–1000000 之间")
         self.client = client
+        self.english_only = english_only
+        self.english_auditor = english_auditor
+        if english_only and english_auditor is None:
+            from .english_language import EnglishLanguageAuditor
+            self.english_auditor = EnglishLanguageAuditor(client)
         if visuals not in {"auto", "off"}:
             raise ValueError("visuals 必须为 auto 或 off")
         self.assets = list(_asset_registry(assets).values())
@@ -701,6 +708,13 @@ class Planner:
         if progress is not None and isinstance(client, LLMClient):
             client.progress = self.progress
 
+    def _system_prompt(self, *, notes=False):
+        prompt = generation_system_prompt(notes=notes)
+        if self.english_only:
+            from .prompts import ENGLISH_ONLY_RULE
+            prompt += '\n\n' + ENGLISH_ONLY_RULE
+        return prompt
+
     def _validate_content(self, data, source_ids, expected, template, *, repair_context=None, language=None,
                           bullet_count=None):
         try:
@@ -711,6 +725,9 @@ class Planner:
                     f'当前 {len(data["bullets"])} 条；不要为缩短文本删除原有结论或合并独立要点',
                     ('bullets',), repair_base=data)
             result = self._checked_content(data, source_ids, expected, template)
+            if self.english_only:
+                validate_english_content(result)
+                self.english_auditor.check(english_content_fields(result))
             _validate_body_language(result, language)
             return result
         except (ValueError, TypeError) as exc:
@@ -810,6 +827,10 @@ class Planner:
         if outline_detail not in OUTLINE_DETAILS:
             raise ValueError("outline_detail 必须为 detailed 或 compact")
         from .outline_pipeline import generate_file_outline
+        if self.english_only:
+            from .prompts import ENGLISH_ONLY_RULE
+            language = 'en-US'
+            requirements = ENGLISH_ONLY_RULE + '\n' + requirements
         return generate_file_outline(self, sources, topic=topic, audience=audience, language=language,
             slide_count=slide_count, requirements=requirements, template=template or {},
             outline_detail=outline_detail, learning_units=learning_units,
@@ -845,6 +866,8 @@ class Planner:
     def generate_slide_content(self, outline: dict[str, Any], slide: dict[str, Any], sources: list[dict[str, Any]], *,
                                audience: str = "", language: str = "zh-CN", template: dict[str, Any] | None = None,
                                requirements: str = "") -> dict[str, Any]:
+        if self.english_only:
+            language = 'en-US'
         sources = self._sources(sources)
         refs = _refs(slide.get("source_refs"), {source["id"] for source in sources})
         selected = [source for source in sources if source["id"] in refs]
@@ -852,9 +875,12 @@ class Planner:
         self.progress(f"正在生成第 {slide['index']}/{len(outline['slides'])} 页展示内容")
         prompt = slide_prompt(outline, slide, compact, audience=audience, language=language,
                               template=template or {}, requirements=requirements,
-                              visuals=self.visuals, assets=self.assets)
+                              visuals=self.visuals, assets=self.assets,
+                              **({'english_only': True} if self.english_only else {}))
         repair_context = _content_repair_context(outline, slide, compact, audience=audience, language=language,
             template=template or {}, requirements=requirements, visuals=self.visuals, assets=self.assets)
+        if self.english_only:
+            repair_context = prompt
         figure = figure_image(slide, self.assets) if self.visuals == "auto" else None
         options = {"images": [figure["path"]]} if figure else {}
         bullet_count = None
@@ -874,7 +900,7 @@ class Planner:
                     exc.repair_context = repair_context + f'\n本轮 bullets 保持原有 {bullet_count} 条，逐条对应翻译或改写，完整保留各条事实。'
                 raise
 
-        return self.client.generate_json(generation_system_prompt(), prompt, validate, **options)
+        return self.client.generate_json(self._system_prompt(), prompt, validate, **options)
 
     def generate_notes(self, outline: dict[str, Any], slide: dict[str, Any], sources: list[dict[str, Any]], *,
                        audience: str = "", language: str = "zh-CN", requirements: str = "",
@@ -883,8 +909,12 @@ class Planner:
         # Existing-PPT control segments can have a smaller share of a page target.
         if notes_words is not None and (type(notes_words) is not int or not 1 <= notes_words <= 3000):
             raise ValueError("notes_words 必须为 1–3000，或使用 None 按内容自适应")
+        if self.english_only:
+            language = 'en-US'
         sources = self._sources(sources)
         content = validate_slide_content(slide, {source["id"] for source in sources}, slide, self.assets)
+        if self.english_only:
+            validate_english_content(content)
         selected = [source for source in sources if source["id"] in content["source_refs"]]
         compact = self.summarize_sources(selected)
         self.progress(f"正在根据第 {slide['index']}/{len(outline['slides'])} 页实际内容独立生成讲稿")
@@ -892,12 +922,23 @@ class Planner:
         prompt = adaptive_notes_prompt(outline, content, compact, audience=audience, language=language,
             requirements=requirements, previous_slide=previous_slide, next_slide=next_slide,
             previous_notes=previous_notes, notes_words=notes_words,
-            figure=figure["figure"] if figure else None)
+            figure=figure["figure"] if figure else None,
+            **({'english_only': True} if self.english_only else {}))
         minimum = (max(1, min(120, notes_words // 2)) if content["slide_type"] == "content" else 20) if notes_words is not None else 1
         if figure and notes_words is None:
             minimum = 300  # walking an audience through a figure needs a real explanation
         def validate(data: dict[str, Any]) -> dict[str, Any]:
             value = data.get('notes')
+            if self.english_only:
+                refs = _refs(data.get('source_refs'), {source['id'] for source in selected})
+                notes = validate_notes(value)
+                try:
+                    validate_english_notes(notes, content, notes_words)
+                    self.english_auditor.check({'notes': notes})
+                except StructuredOutputError as exc:
+                    exc.repair_context, exc.repair_base = prompt, data
+                    raise
+                return {'notes': notes, 'source_refs': refs}
             if isinstance(value, str) and len(value.strip()) < minimum:
                 # A minimum-length failure needs expansion, not the generic
                 # display-capacity repair that asks the model to shorten text.
@@ -915,7 +956,7 @@ class Planner:
             return {"notes": validate_notes(data.get("notes"), minimum),
                     "source_refs": _refs(data.get("source_refs"), {source["id"] for source in selected})}
         options = {"images": [figure["path"]]} if figure else {}
-        return self.client.generate_json(generation_system_prompt(notes=True), prompt, validate, **options)["notes"]
+        return self.client.generate_json(self._system_prompt(notes=True), prompt, validate, **options)["notes"]
 
     def generate_slides(self, outline: dict[str, Any], sources: list[dict[str, Any]], **kwargs: Any) -> list[dict[str, Any]]:
         notes_words = kwargs.get("notes_words", 180)

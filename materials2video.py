@@ -47,6 +47,7 @@ def build_parser():
     parser.add_argument("--audience", default="")
     parser.add_argument("--requirements", default="", help="内容重点、风格等额外要求")
     parser.add_argument("--language", default="zh-CN")
+    parser.add_argument("--english-only", action="store_true", help="生成全英文的可编辑 PPT 和详细 Notes")
     parser.add_argument("--outline", help="使用已经校对的大纲 JSON，不再生成大纲")
     parser.add_argument("--force", action="store_true", help="重新生成模型内容与视频音频")
     parser.add_argument("--max-source-chars", type=int, default=60000, help="正文与讲稿的模型资料预算；大纲按块完整读取")
@@ -123,6 +124,7 @@ def read_options(path, *, path_keys):
 
 def workflow_options(args):
     output = Path(args.output).expanduser() if args.output else None
+    template = 'clean' if args.english_only and args.template == str(DEFAULT_TEMPLATE) else args.template
     llm = model_overrides(args)
     video = read_options(args.video_options, path_keys={"output", "build", "intro", "outro", "bgm", "pron_map"})
     if set(video) & {"pptx", "list_voices"}:
@@ -154,7 +156,7 @@ def workflow_options(args):
         value = getattr(args, option)
         if value is not None:
             avatar[key] = value
-    return dict(sources=args.sources, output=output, template=args.template, landppt_root=args.landppt_root,
+    return dict(sources=args.sources, output=output, template=template, landppt_root=args.landppt_root,
                 master_root=args.ppt_master_root, llm_overrides=llm,
                 use_landppt=bool(args.landppt_root) and not args.no_landppt, model_config=args.model_config,
                 user_id=args.landppt_user_id, slide_count=args.slides, notes_words=args.notes_words,
@@ -162,7 +164,7 @@ def workflow_options(args):
                 stage=args.stage, work_dir=args.build, outline_file=args.outline, force=args.force, ocr=args.ocr,
                 tessdata=args.tessdata, max_source_chars=args.max_source_chars, video_options=video, avatar_options=avatar,
                 output_dir=args.output_dir, visuals=args.visuals, outline_detail=args.outline_detail,
-                analysis_depth=args.analysis_depth)
+                analysis_depth=args.analysis_depth, english_only=args.english_only)
 
 
 def main(argv=None):

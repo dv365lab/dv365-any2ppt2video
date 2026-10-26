@@ -24,7 +24,9 @@ AVATAR_DRIVERS = {
     "自定义口型命令": "cmd",
     "已有数字人视频": "video",
 }
+ENGLISH_PPT_STAGE = "生成可编辑的PPT和详细备注（全英文）"
 MATERIAL_STAGES = {"仅生成大纲（可编辑）": "outline", "生成 PPT 和详细备注（可编辑）": "ppt",
+                   ENGLISH_PPT_STAGE: "ppt",
                    "生成 PPT 和配音视频": "video", "生成视频并添加对口型数字人": "avatar"}
 CONVERT_STAGES = {"生成 PPT 和配音视频": "video", "生成 PPT 和配音视频并添加对口型数字人": "avatar"}
 PPT_NOTES_MODES = {"模型生成/完善讲稿": "enhance", "仅补缺失讲稿": "missing", "保留原 Notes": "keep"}
@@ -50,7 +52,7 @@ PERSISTED_FIELDS = {
     "avatar": ("driver", "ref", "driver_cmd", "driver_cwd", "shape", "pos", "size", "video_encoder", "cpu_threads"),
     "materials": ("stage", "ocr", "tts", "speech_speed", "voice", "avatar_ref", "avatar_pos", "avatar_size",
                   "avatar_shape", "slides_mode", "slides", "notes_mode", "notes_words", "outline_detail", "visuals",
-                  "template", "render", "video_encoder", "cpu_threads"),
+                  "template", "english_template", "render", "video_encoder", "cpu_threads"),
 }
 
 
@@ -293,7 +295,10 @@ def make_material_command(values, advanced=""):
                "topic": "topic", "audience": "audience",
                "requirements": "requirements", "render": "render", "tts": "tts"}
     stage = material_stage(values.get("stage"))
+    english_only = values.get("stage") == ENGLISH_PPT_STAGE
     command += ["--stage", stage]
+    if english_only:
+        command += ["--english-only", "--language", "en-US"]
     page_mode = material_page_mode(values.get("slides_mode"))
     count = "auto" if page_mode == "auto" else str(values.get("slides", "")).strip()
     if count:
@@ -308,7 +313,8 @@ def make_material_command(values, advanced=""):
     if notes_count:
         command += ["--notes-words", notes_count]
     for key, option in mapping.items():
-        value = str(values.get(key, "")).strip()
+        value = ((str(values.get('english_template') or '').strip() or 'clean')
+                 if english_only and key == 'template' else str(values.get(key, "")).strip())
         if value:
             command += ["--" + option, value]
     if "voice" in values:
@@ -340,6 +346,9 @@ def make_material_command(values, advanced=""):
     extra = split_cmd(advanced)
     if any(token == "--api-key" or token.startswith("--api-key=") for token in extra):
         raise ValueError("API Key 请填在密码框或使用 --api-key-env，不能放入高级参数")
+    if english_only and any(token.startswith('--') and any(
+            flag.startswith(token.split('=', 1)[0]) for flag in ('--language', '--stage', '--template')) for token in extra):
+        raise ValueError("全英文选项使用独立的语言、阶段与英文模板设置，请移除高级参数中的 --stage、--language 和 --template")
     command.extend(extra)
     append_model_arguments(command, values)
     return command
@@ -1032,6 +1041,7 @@ class DesktopApp:
         self.material_detail_button.grid(row=3, column=1, sticky="w", pady=3)
         field(plan, "visuals", "图文示意图", "自动生成", row=3, column=2, choices=MATERIAL_VISUALS)
         field(plan, "template", "PPT 模板", DEFAULT_TEMPLATE, row=4, span=True, browse="template")
+        field(plan, "english_template", "英文 PPT 模板", row=4, span=True, browse="template")
 
         settings = self._more_section(mode, panel, 4, "显示更多设置：受众与额外要求、工作目录、已编辑大纲、渲染与编码")
         self.material_settings_open, self.material_settings = self.more_open[mode], settings
@@ -1186,13 +1196,18 @@ class DesktopApp:
         self.toggle_more("materials")
 
     def update_material_mode(self):
-        stage = material_stage(self.fields["materials"]["stage"].get())
+        selection = self.fields["materials"]["stage"].get()
+        stage = material_stage(selection)
+        for key in ('template', 'english_template'):
+            for widget in self.material_rows[key]:
+                widget.grid() if (key == 'english_template') == (selection == ENGLISH_PPT_STAGE) else widget.grid_remove()
         self.material_avatar_section.grid() if stage == "avatar" else self.material_avatar_section.grid_remove()
         for key in ("avatar_ref", "avatar_pos", "avatar_size", "avatar_shape"):
             for widget in self.material_rows[key]:
                 widget.grid() if stage == "avatar" else widget.grid_remove()
         naming = "输出 PPTX 留空时按大纲标题自动命名，重名自动编号。"
-        self.material_hint.set({
+        self.material_hint.set(("按资料生成全英文的可编辑 PPT 和详细 Notes；英文 PPT 模板留空时使用内置英文版式。" + naming)
+            if selection == ENGLISH_PPT_STAGE else {
             "outline": "先从资料生成 outline.json；编辑后可在“更多设置”中选入，再生成 PPT。",
             "ppt": "按资料生成大纲、模板页面和详细 Notes，输出可编辑 PPTX。" + naming,
             "video": "按资料生成大纲、模板 PPT 和 Notes，再自动配音并输出视频。" + naming,

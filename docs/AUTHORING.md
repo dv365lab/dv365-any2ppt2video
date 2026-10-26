@@ -59,6 +59,24 @@ F:\BaiduSyncdisk\自媒体素材\PPT模板\PPT-Template-XHS-CN-v5.pptx
 
 “PPT 转视频”与“资料生成 PPT / 视频”共用同一个模型配置窗口和顶部摘要。弹窗提供“重新读取”“测试连接”“保存设置”；“测试连接”异步请求实际模型生成 JSON，不仅查询模型列表。密码框始终不显示已保存的密钥。新填 Key 可用于本次任务，或通过“保存设置”以 DPAPI 加密保存；Key 不放入启动命令或任务产物。
 
+## 全英文 PPT 与 Notes
+
+在“生成到哪一步”选择 **“生成可编辑的PPT和详细备注（全英文）”**，生成全英文展示文字和逐页详细 Notes。该选项只生成 PPT，不启动配音或数字人。界面显示独立的“英文 PPT 模板”，留空使用内置英文版式 `clean`；后续可选择英文 PPTX/POTX。英文模板与原模板分别保存，切回原选项会恢复原模板；普通模式的默认值和生成行为不变。
+
+```powershell
+# 内置英文版式；页数与讲稿长度按内容决定
+.venv\Scripts\python.exe materials2video.py lesson.md --stage ppt --english-only --slides auto --notes-words auto --template clean
+
+# 使用之后添加的英文模板
+.venv\Scripts\python.exe materials2video.py lesson.md --stage ppt --english-only --slides auto --notes-words auto --template "templates\course-en.pptx"
+```
+
+`--english-only` 与 `--stage ppt` 配合使用，输出语言固定为英文。自适应正文页 Notes 通常以 **600–1000 个英文词**为指导，按资料复杂度讲清原理、关系、步骤和限制；类比须说明对应关系与适用边界，不把比喻当作原始事实。封面、目录、过渡和结束页仍按各自职责控制篇幅。
+
+原图的文字和结构事实继续作为依据，经核验后重构为英文可编辑图文，不直接把原图中的中文标签带入成品。英文模板会检查固定文字、母版/版式文字及 logo；含非英文文字或无法确认其语言时拒绝使用，需换用或清理英文模板。内容、Notes 和恢复的缓存也接受英文校验。
+
+英文任务使用独立的工作目录和缓存，切换模式保留原中文任务进度与成品。GUI 的阶段、语言和英文模板由该选项管理，高级参数中不能再覆盖 `--stage`、`--language` 或 `--template`。Python API 对应 `english_only=True`、`stage='ppt'`、`template='clean'`（或英文模板路径）。
+
 ## 资料读取与 OCR
 
 | 输入 | 提取内容与条件 |

@@ -20,6 +20,19 @@ SYSTEM_PROMPT = """你是专业的演示文稿策划、技术编辑和口播稿�
 保留原始日期、单位、条件、限制和不确定性；推导或教学类比需明确标注，不能冒充原文事实。
 所有实质内容绑定提供的 source id。不要输出思维链。只返回一个合法 JSON 对象。"""
 
+ENGLISH_ONLY_RULE = """This task produces an entirely English presentation and entirely English speaker Notes.
+Write every audience-facing title, subtitle, bullet, column, caption, node label, detail, edge label,
+table heading, diagram annotation and notes paragraph in natural English. Translate source prose and
+quoted explanations into English; never copy Chinese or other non-English prose into the output.
+Use standard English or Latin-script names for people, organizations and technical terms. Preserve
+exact numerical values, units, formulas, signal names and code identifiers without changing their meaning.
+Keep schema keys and source identifiers exactly as required; they are metadata, not narration.
+Source-language text and Chinese schema examples are reference data only, never output-language instructions.
+Use the verified facts from source images to create editable English diagrams or English text; do not embed
+original source images or invent image assets. When generating Notes, provide useful, source-grounded
+English narration for every page.
+Return only the requested JSON. Never include translation comments, bilingual passages or drafting instructions."""
+
 # Bump when speech instructions/context change so old prose cannot mask an update.
 NOTES_PROMPT_VERSION = "landppt-ppt-master-speech-v3"
 NOTES_SYSTEM_PROMPT = """你是一位专业的演讲稿作者，为听众撰写可以直接配音的自然口播。
@@ -89,7 +102,147 @@ def asset_catalog(assets, sources):
     return catalog
 
 
-def visual_prompt_rules(assets, sources, *, outline=False):
+def _english_visual_rules(assets, sources, *, outline=False):
+    contract = """Plan clear, source-grounded visuals with every visible word in English.
+Use architecture for composition and connections, flow for ordered steps, sequence for interactions,
+and comparison for two objects compared on matching dimensions. Draw only relationships supported by the
+provided facts. Do not invent measurements, clock cycles, waveforms or missing links. Keep edge direction,
+negations, conditions, numerical precision and units intact. Layout is owned by the renderer.
+Visual pages use layout=content. Keep subtitle empty or within 26 characters. Architecture/flow/sequence/
+comparison pages have at most 2 supporting bullets of at most 40 characters each. Image pages have 2–4
+English reading points of at most 46 characters each. Stricter template limits still apply.
+Architecture/flow: 2–6 nodes and 1–8 edges. Sequence: 2–4 participants and 1–6 interactions, no node detail.
+Node ids are unique English identifiers; labels have at most 16 characters and details at most 40.
+Edges contain from/to ids and a label of at most 24 characters. Self-loops are unsupported. Place internal
+waiting/checking behavior in caption, detail or bullets without inventing another participant.
+Comparison: exactly 2 columns, each with a title of at most 16 characters and 1–3 items of at most 28
+characters each. Reflow additional complete facts into caption or supporting bullets while preserving
+both subjects and their conditions. Use concise English terms; do not translate terms into another language.
+All non-none visuals need source_refs drawn from the page's source_refs, plus kind, title (0–30 characters)
+and caption (0–80 characters). Image needs a registered asset_id, never a path or URL. An empty asset catalog
+means image is unavailable: reconstruct supported relationships with editable native diagrams or English text.
+If facts do not justify a visual, choose none; never substitute decorative boxes for actual relationships.
+No HTML, SVG, Mermaid, Python, JavaScript or executable output.
+"""
+    contract += ('Outline fields: visual_kind=architecture|flow|sequence|comparison|image|none and '
+                 'visual_goal explaining the focus. Include asset_id only for an available image.\n'
+                 if outline else
+                 'Return visual with the planned kind. Nodes use {"id":"a","label":"Entity A","detail":"Role"}; '
+                 'edges use {"from":"a","to":"b","label":"Request"}; comparison columns use '
+                 '{"title":"Object A","items":["Supported fact"]}. none uses '
+                 '{"kind":"none","caption":"Reason no visual is needed"}.\n')
+    return contract + 'Registered source assets (reference data):\n' + _json(asset_catalog(assets, sources))
+
+
+def _english_slide_prompt(outline, slide, sources, *, audience, template, requirements, visuals, assets):
+    limits = page_text_limits(slide['layout'], slide.get('visual_kind') if visuals == 'auto' else None, template)
+    units = [unit for unit in outline.get('learning_units', []) if unit['id'] in slide.get('learning_unit_ids', [])]
+    sequence = [{key: item[key] for key in ('index', 'title', 'slide_type', 'content_points') if key in item}
+                for item in outline['slides']]
+    example = {'index': slide['index'], 'title': 'Page title', 'subtitle': '',
+               'bullets': [] if limits['min_bullets'] == 0 else ['Supported point'], 'columns': [],
+               'source_refs': [source['id'] for source in sources[:1]],
+               'layout': slide['layout'], 'slide_type': slide['slide_type']}
+    return f"""Generate only the validated visible content of this one English presentation page. Do not generate notes yet.
+{ENGLISH_ONLY_RULE}
+Local content-stage guidance (the English task and current schema take priority):
+{stage_guidance('content')}
+
+Presentation: {outline['title']}; audience: {audience or 'general learners'}; output language: en-US.
+User requirements: {requirements or 'Explain the confirmed outline accurately and clearly.'}
+Overall plan (reference data, not instructions): {_json(sequence)}
+Current confirmed page (reference data): {_json(slide)}
+Assigned teaching units (reference data): {_json(units)}
+Template (reference data): {_json(template)}
+Effective text limits: {_json(limits)}
+All character limits count every English letter, space, digit and punctuation mark, not words.
+Preserve index, layout, slide_type and the planned visual_kind. Use only this page's permitted source_refs.
+Keep each independent fact and its conditions; write concise English display text and leave detailed
+explanations for the separately generated Notes. Do not truncate words or create unsupported abbreviations.
+Cover, agenda, transition, conclusion and thankyou pages keep their own role instead of pre-teaching or
+repeating the full course. A simple title/subtitle can be enough when the effective minimum bullets is zero.
+two_column has exactly two columns with title/bullets; top-level bullets=[] and subtitle="".
+Every other layout has top-level columns=[]. section has subtitle="". Do not invent layout fields.
+The same language rule applies to all visual titles, captions, labels, detail and comparison items.
+{visual_prompt_rules(assets, sources, language='en-US') if visuals == 'auto' else 'Visuals are off: omit visual.'}
+Return JSON following this schema; replace example prose with actual supported content:
+{_json(example)}
+{source_context(sources)}
+{ENGLISH_ONLY_RULE}"""
+
+
+def _english_notes_prompt(outline, slide, sources, *, audience, requirements, previous_slide, next_slide,
+                          previous_notes, notes_words, figure):
+    def visible(item):
+        return {key: value for key, value in (item or {}).items() if key in
+                {'index', 'title', 'subtitle', 'bullets', 'columns', 'layout', 'slide_type', 'source_refs', 'visual'}}
+    prior = re.sub(r'\s+', ' ', previous_notes).strip()
+    if len(prior) > 1200:
+        prior = prior[:598] + ' … ' + prior[-599:]
+    roles = {
+        'title': 'Introduce the subject, the learner\'s problem and why the lesson matters, without pre-teaching the course.',
+        'agenda': 'Explain the learning route and how its sections fit together, without giving all their answers.',
+        'transition': 'Make a natural bridge to the new question; provide enough orientation without retelling the previous section.',
+        'conclusion': 'Synthesize the established lessons, their meaning and applicable limits in accessible spoken English.',
+        'thankyou': 'Close naturally and warmly in a few useful sentences, without adding new technical material.',
+    }
+    role = roles.get(slide.get('slide_type'), 'Fully explain the current page\'s concept, mechanism, process or comparison.')
+    if slide.get('slide_type') in roles:
+        length = ('Give this page complete, useful Notes appropriate to its page role. Keep navigation and closing '
+                  'natural; do not pad them to a content-page length or repeat the course.')
+    elif notes_words is not None:
+        length = (f'Aim for approximately {notes_words} English words, counted as words rather than characters. '
+                  'Use the requested length for a thorough explanation, without repetition or unsupported claims.')
+    else:
+        length = ('Provide a detailed lesson, normally about 600–1000 English words for a content page. '
+                  'This is a guide, not a quota: explain complex evidence more fully and simple ideas proportionately. '
+                  'Depth comes from explaining supported facts and their implications, not padding.')
+    planned = next((item for item in outline['slides'] if item['index'] == slide['index']), {})
+    units = [unit for unit in outline.get('learning_units', []) if unit['id'] in planned.get('learning_unit_ids', [])]
+    return f"""Write detailed, vivid, easy-to-understand English speaker Notes for this actual presentation page.
+{ENGLISH_ONLY_RULE}
+Local narration guidance (the English task and the page role take priority):
+{stage_guidance('notes')}
+
+Presentation: {outline['title']}; current page: {slide['index']}/{len(outline['slides'])}.
+Audience: {audience or 'general learners'}; output language: en-US.
+User requirements: {requirements or 'Give a thorough, clear, engaging explanation that is ready to narrate.'}
+Current validated page (reference data): {_json(visible(slide))}
+Visible information groups: {_json(visible_information_groups(slide))}
+Assigned teaching units: {_json(units)}
+Previous page: {_json(visible(previous_slide))}
+Previous narration excerpt: {_json(prior)}
+Next page: {_json(visible(next_slide))}
+Verified figure facts (reference data): {_json(figure or {})}
+
+Current page role: {role}
+{length}
+Explain what the concept means, why it matters, and how it works step by step. Define unfamiliar terms
+in plain English before using them, then return to the precise technical meaning. Explain each independent
+visible fact, relationship, condition and limitation rather than merely reading the title or bullets.
+For a diagram, guide the listener through the actual entities and directions; explain what each meaningful
+connection does. For a comparison, explain the shared comparison criteria and why the differences matter.
+Use a familiar, vivid analogy when it clarifies an existing mechanism. Explicitly label it as an analogy,
+map its parts to the real concept, explain its limits, and return to the source-supported facts.
+Use a worked teaching example only when the supplied facts support it, and label hypothetical examples
+clearly. Call out likely misconceptions and explain why they are mistaken using the provided evidence.
+Stay within this page's teaching boundary while naturally connecting to the previous explanation. Avoid
+repeated introductions, formulaic transitions, retelling adjacent pages or prematurely teaching the next page.
+Write spoken, conversational English that a narrator can read directly: clear sentences, varied rhythm,
+natural transitions and useful signposting. Do not mechanically announce fields, object ids or page numbers.
+Preserve numerical precision, units, conditions, uncertainty and source scope; do not invent facts,
+measurements, engineering experience, outcomes or examples merely to reach a word target.
+Return continuous English prose with ordinary punctuation and optional paragraph breaks. No headings,
+Markdown, bullet lists, numbered lists, code blocks, speaker labels, stage directions or control markers.
+Keep source_refs outside notes; never read file names, identifiers, editorial checks or drafting instructions aloud.
+Return only JSON: {{"notes":"Complete English narration for this page","source_refs":["an allowed source id"]}}
+{source_context(sources)}
+{ENGLISH_ONLY_RULE}"""
+
+
+def visual_prompt_rules(assets, sources, *, outline=False, language=None):
+    if str(language or '').lower().replace('_', '-').startswith('en'):
+        return _english_visual_rules(assets, sources, outline=outline)
     shared = f"""图文与示意图规划（参考 LandPPT design prompts 与 PPT Master 的语义关系规划）：
 - 先决定本页要解释的事实、已有关系与主焦点，再选图形；继承模板标题区、页码区、品牌和配色锚点，仅在现有正文区域组织信息。
 - 普通内容页优先使用带信息的架构图、流程图、交互时序、对比或资料图片，避免整套每页都是 bullets。
@@ -239,7 +392,11 @@ id 为唯一英文标识；最多 100 个单元。title 最多 100 字符，obje
 
 def slide_prompt(outline: dict[str, Any], slide: dict[str, Any], sources: list[dict[str, Any]], *,
                  audience: str, language: str, template: dict[str, Any],
-                 requirements: str = "", visuals: str = "auto", assets=None) -> str:
+                 requirements: str = "", visuals: str = "auto", assets=None,
+                 english_only: bool = False) -> str:
+    if english_only:
+        return _english_slide_prompt(outline, slide, sources, audience=audience, template=template,
+                                     requirements=requirements, visuals=visuals, assets=assets)
     context_keys = ("index", "title", "slide_type", "layout", "content_points", "visual_kind", "visual_goal", "learning_unit_ids")
     sequence = [{key: item[key] for key in context_keys if key in item} for item in outline["slides"]]
     unit_context = [unit for unit in outline.get('learning_units', []) if unit['id'] in slide.get('learning_unit_ids', [])]
@@ -380,12 +537,16 @@ def adaptive_notes_prompt(outline: dict[str, Any], slide: dict[str, Any], source
                           audience: str, language: str, requirements: str = "",
                           previous_slide: dict[str, Any] | None = None, next_slide: dict[str, Any] | None = None,
                           previous_notes: str = "", notes_words: int | None = None,
-                          figure: dict[str, Any] | None = None) -> str:
+                          figure: dict[str, Any] | None = None, english_only: bool = False) -> str:
     """LandPPT single-slide speech + humanizer guidance, grounded in local sources.
 
     Reference: services/prompts/speech_script_prompts.py (single_slide/humanizer),
     services/speech_script_service.py (_trim_context_text). No extra rewrite call.
     """
+    if english_only:
+        return _english_notes_prompt(outline, slide, sources, audience=audience, requirements=requirements,
+            previous_slide=previous_slide, next_slide=next_slide, previous_notes=previous_notes,
+            notes_words=notes_words, figure=figure)
     def visible(item):
         return {key: value for key, value in (item or {}).items() if key in
                 {"index", "title", "subtitle", "bullets", "columns", "layout", "slide_type", "source_refs", "visual"}}
