@@ -897,6 +897,21 @@ class Planner:
         if figure and notes_words is None:
             minimum = 300  # walking an audience through a figure needs a real explanation
         def validate(data: dict[str, Any]) -> dict[str, Any]:
+            value = data.get('notes')
+            if isinstance(value, str) and len(value.strip()) < minimum:
+                # A minimum-length failure needs expansion, not the generic
+                # display-capacity repair that asks the model to shorten text.
+                # Check references before locking them outside the notes patch.
+                _refs(data.get('source_refs'), {source['id'] for source in selected})
+                target = max(minimum, notes_words or (700 if figure else minimum))
+                guidance = (f'notes 讲稿不足：当前 {len(value.strip())} 字符，至少需要 {minimum} 字符，'
+                    f'还需补充至少 {minimum - len(value.strip())} 字符；请扩写为约 {target} 字符的完整口播稿。'
+                    '本轮需要补足讲解，请保留正确原意，依据当前页面和已提供资料，'
+                    '逐项解释要点、图中对应部分、定义、关系与限制；承接前文并遵守本页讲解边界，'
+                    '不能只给出一句定义或图注，不能靠重复、编造事实或抢讲邻页填充字数。'
+                    '仅返回完整 notes 字段，不返回新增内容片段，来源引用由程序保留。')
+                raise StructuredOutputError(guidance, ('notes',),
+                    repair_context=prompt + '\n\n本轮讲稿扩写要求：' + guidance, repair_base=data)
             return {"notes": validate_notes(data.get("notes"), minimum),
                     "source_refs": _refs(data.get("source_refs"), {source["id"] for source in selected})}
         options = {"images": [figure["path"]]} if figure else {}
