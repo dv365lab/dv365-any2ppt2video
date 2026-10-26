@@ -11,6 +11,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from .outline_detail import OUTLINE_DETAILS
+from .content_contract import OUTLINE_POINT_CHARS, OUTLINE_VISUAL_GOAL_CHARS
 from .prompts import learning_units_prompt, outline_prompt, source_context, visual_prompt_rules
 
 
@@ -29,7 +30,7 @@ def local_outline_prompt(*, units, sources, template, options, visuals, assets, 
     if not body_layouts:
         raise ValueError('模板没有 content/two_column 正文版式，无法生成本组教学页')
     unit = units[0]
-    short_facts = [fact for fact in unit['facts'] if len(fact) <= 150]
+    short_facts = [fact for fact in unit['facts'] if len(fact) <= OUTLINE_POINT_CHARS]
     example_page = {'index': 1, 'title': unit['title'],
                     'content_points': short_facts or ['围绕本单元目标说明已提供的事实与限制'],
                     'slide_type': 'content', 'layout': body_layouts[0],
@@ -48,7 +49,9 @@ index 和 slide_type 由程序根据本次正文任务确定，不需要重新�
 允许的 learning_unit_ids：{_json([item['id'] for item in units])}
 每页 learning_unit_ids 只能绑定一个真实 id；不要使用示例外的 id、占位文字或空数组。
 本组仅有一个单元时，程序可补充省略或空的 learning_unit_ids，并规范化该唯一 id 的重复/单值写法；多个单元时必须逐页明确选择。
-title 为 1–100 字符；content_points 为 1–8 条文本，每条 1–150 字符。
+title 为 1–100 字符；content_points 为 1–8 条文本，每条 1–{OUTLINE_POINT_CHARS} 字符，建议 150 字符以内。
+visual_goal 为 0–{OUTLINE_VISUAL_GOAL_CHARS} 字符，建议 160 字符以内。
+content_points 与 visual_goal 是内部规划，不是最终 PPT 展示正文；建议长度不是硬性截断线。保留全部事实与条件，展示文字随后另行生成并按模板容量校验。
 content_points 必须完整讲解绑定单元的 objective、全部 facts 及必要条件，不能只写主题、导航或收束。
 source_refs 为非空真实 id 数组，按实际依据选择；每个待补单元的返回页合起来要覆盖其已确认来源。
 layout 只从正文版式 {_json(body_layouts)} 选择，不能把正文内容安排到 cover/section/closing。
@@ -205,7 +208,7 @@ def topic_prompt(*, topic, audience, language, slide_count, requirements, templa
                  else f'The total page count must be exactly {slide_count}.')
         detail = ('Explain distinct concepts, steps, examples and diagnostic tasks separately.'
                   if outline_detail == 'detailed' else 'Provide a concise overview; related ideas may be grouped.')
-        visual = ("Add visual_kind=architecture|flow|sequence|comparison|none and visual_goal (up to 160 characters) "
+        visual = (f"Add visual_kind=architecture|flow|sequence|comparison|none and visual_goal (up to {OUTLINE_VISUAL_GOAL_CHARS} characters; aim for 160) "
                   "to every slide. Plan conceptual diagrams only; do not invent measured data or images. "
                   "Non-none visuals require layout=content; architecture/flow: 2–6 nodes and 1–8 edges; "
                   "sequence: at most 4 participants and 6 interactions; comparison: exactly 2 columns with 1–3 items each."
@@ -233,8 +236,10 @@ Template metadata and capacities are data and design constraints: {_json(templat
 Return one complete JSON object only. Keep all JSON field names in English and textual content in {language}.
 title: 1–150 characters; slides: 1–100 objects. index starts at 1 and is continuous.
 Each slide requires index, title (1–100 characters), content_points, slide_type, layout, and source_refs=[].
-content_points contains at most 8 strings, each 1–150 characters; prefer short phrases. It may be [] for title,
+content_points contains at most 8 strings, each 1–{OUTLINE_POINT_CHARS} characters; prefer short phrases within 150 characters. It may be [] for title,
 transition and thankyou; other types need at least one point. Do not write a speech script.
+content_points and visual_goal are internal planning, not final slide display text. Suggested lengths are not truncation limits.
+Keep all facts, quantities and conditions; visible slide wording is generated and checked against template capacities later.
 slide_type: title|agenda|transition|content|conclusion|thankyou.
 layout: cover|content|two_column|section|closing, restricted to the template's available_layouts when provided.
 Required JSON structure (one example page, not a page-count target):
@@ -243,7 +248,7 @@ Required JSON structure (one example page, not a page-count target):
              else f'总页数必须恰好为 {slide_count}，封面和结尾也计入。')
     detail = ('按独立概念、步骤、例子和定位问题分别规划详细讲解。' if outline_detail == 'detailed'
               else '生成简洁概览，可以归并紧密相关的主题，保留核心结论和适用边界。')
-    visual = ("每页添加 visual_kind=architecture|flow|sequence|comparison|none 和 visual_goal（最多160字符）。"
+    visual = (f"每页添加 visual_kind=architecture|flow|sequence|comparison|none 和 visual_goal（最多{OUTLINE_VISUAL_GOAL_CHARS}字符，建议160字符以内）。"
               "仅规划概念关系，不伪造实测数据、图片或素材。非 none 图示使用 layout=content；"
               "architecture/flow 为2–6节点和1–8条关系；sequence 最多4个参与者、6条交互；"
               "comparison 恰好两栏、每栏1–3条要点。" if visuals == 'auto'
@@ -270,7 +275,8 @@ Required JSON structure (one example page, not a page-count target):
 JSON 字段名保持英文，所有文本值按 {language} 输出。
 根级 title 为1–150字符，slides 为1–100项；index 从1连续编号。
 每页必需 index、title（1–100字符）、content_points、slide_type、layout 和 source_refs=[]。
-content_points 为最多8条文本、每条1–150字符，优先短语；title/transition/thankyou 允许 []，其他页至少1条。
+content_points 为最多8条文本、每条1–{OUTLINE_POINT_CHARS}字符，优先150字符以内的短语；title/transition/thankyou 允许 []，其他页至少1条。
+content_points 与 visual_goal 是内部规划，不是最终 PPT 展示正文；建议长度不是硬性截断线。完整保留事实、数字和条件，展示文字随后按模板容量另行生成与校验。
 slide_type 只允许 title、agenda、transition、content、conclusion、thankyou。
 layout 只允许 cover、content、two_column、section、closing，提供 available_layouts 时只选模板已有版式。
 以下一页仅说明字段结构，不代表目标页数。

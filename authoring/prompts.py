@@ -10,7 +10,8 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from .skill_guidance import stage_guidance
-from .content_contract import page_text_limits, comparison_reflow_rules, image_reflow_rules
+from .content_contract import (page_text_limits, comparison_reflow_rules, image_reflow_rules,
+                               OUTLINE_POINT_CHARS, OUTLINE_VISUAL_GOAL_CHARS)
 from .outline_detail import OUTLINE_DETAILS, source_steps
 
 SYSTEM_PROMPT = """你是专业的演示文稿策划、技术编辑和口播稿作者。严格遵循用户任务和 JSON 输出约束。
@@ -357,6 +358,8 @@ visual_kind 为 architecture/flow/sequence/comparison/image 时，layout 必须�
 可用模板元数据（名称、槽位与容量是设计边界）：{_json(template)}
 {visual_prompt_rules(assets, sources, outline=True) if visuals == 'auto' else '本次关闭额外图示，沿用文字与模板版式。'}
 content_points 必须为文本数组，最多 8 条，不要求每页同样数量；title/transition/thankyou 在标题足以完成职责时允许 []，其余页面至少 1 条。大纲只策划内容，不写完整口播稿。
+content_points 每条 1–{OUTLINE_POINT_CHARS} 字符，建议凝练到 150 字符以内；visual_goal 为 0–{OUTLINE_VISUAL_GOAL_CHARS} 字符，建议 160 字符以内。
+这两个字段是内部规划，不是最终 PPT 展示正文；建议长度不是硬性截断线。完整保留数字、条件和独立事实，实际展示文字随后按模板容量另行生成与校验。
 - title：只放主题、副标题及资料中已有且必要的署名信息；不提前展开机制、步骤或结论。
 - agenda：只列后续章节或问题路线，不写各章答案。
 - transition：只放章节主题和短转场，不解释定义或复述完整流程。

@@ -8,7 +8,8 @@ from typing import Any, Callable
 import uuid
 
 from .llm import LLMClient, LLMError, StructuredOutputError
-from .content_contract import page_text_limits, normalize_outline_layout, comparison_reflow_rules, image_reflow_rules
+from .content_contract import (page_text_limits, normalize_outline_layout, comparison_reflow_rules,
+                               image_reflow_rules, OUTLINE_POINT_CHARS, OUTLINE_VISUAL_GOAL_CHARS)
 from .prompts import (generation_system_prompt, adaptive_notes_prompt, digest_prompt,
                       slide_prompt, source_context, asset_catalog, display_language_rule)
 from .outline_detail import OUTLINE_DETAILS
@@ -134,32 +135,33 @@ def validate_outline(data: dict[str, Any], source_ids: set[str], slide_count: in
     clean = []
     for index, slide in enumerate(slides, 1):
         if not isinstance(slide, dict) or type(slide.get("index")) is not int or slide["index"] != index:
-            raise ValueError("slides 的 index 必须从 1 连续编号")
+            raise ValueError(f"第 {index} 页：slides 的 index 必须从 1 连续编号")
         slide = normalize_outline_layout(slide, template)
         if slide.get("layout") not in LAYOUTS:
-            raise ValueError("layout 只能是 cover/content/two_column/section/closing")
+            raise ValueError(f"第 {index} 页：layout 只能是 cover/content/two_column/section/closing")
         if template and slide.get("layout") not in template.get("available_layouts", LAYOUTS):
-            raise ValueError("layout 必须存在于模板 available_layouts 中")
+            raise ValueError(f"第 {index} 页：layout 必须存在于模板 available_layouts 中")
         if slide.get("slide_type") not in SLIDE_TYPES:
-            raise ValueError("slide_type 无效")
-        item = {"index": index, "title": _text(slide.get("title"), "slide.title", maximum=100),
-                      "content_points": _texts(slide.get("content_points"), "content_points", chars=150,
+            raise ValueError(f"第 {index} 页：slide_type 无效")
+        item = {"index": index, "title": _text(slide.get("title"), f"第 {index} 页 slide.title", maximum=100),
+                      "content_points": _texts(slide.get("content_points"), f"第 {index} 页 content_points", chars=OUTLINE_POINT_CHARS,
                           minimum=0 if slide['slide_type'] in {'title', 'transition', 'thankyou'} else 1),
                       "layout": slide["layout"], "slide_type": slide["slide_type"],
                       "source_refs": ([] if not require_sources and slide.get('source_refs') == [] else
-                                      _refs(slide.get("source_refs"), source_ids))}
+                                      _refs(slide.get("source_refs"), source_ids, f"第 {index} 页 source_refs"))}
         if "visual_kind" in slide:
             if slide["visual_kind"] not in VISUAL_KINDS:
-                raise ValueError("visual_kind 必须是 architecture/flow/sequence/comparison/image/none")
+                raise ValueError(f"第 {index} 页：visual_kind 必须是 architecture/flow/sequence/comparison/image/none")
             if slide["visual_kind"] != "none" and slide["layout"] != "content":
                 raise ValueError(f"第 {index} 页 visual_kind={slide['visual_kind']} 与 layout={slide['layout']} 冲突；"
                                  "图示型大纲页需要 layout=content。若使用原生 two_column 文字栏，visual_kind 必须为 none")
-            item.update(visual_kind=slide["visual_kind"], visual_goal=_text(slide.get("visual_goal", ""), "visual_goal", minimum=0, maximum=160))
+            item.update(visual_kind=slide["visual_kind"], visual_goal=_text(slide.get("visual_goal", ""),
+                f"第 {index} 页 visual_goal", minimum=0, maximum=OUTLINE_VISUAL_GOAL_CHARS))
         if slide.get("asset_id") and item.get("visual_kind") == "image":
-            item["asset_id"] = _text(slide["asset_id"], "asset_id", maximum=80)
+            item["asset_id"] = _text(slide["asset_id"], f"第 {index} 页 asset_id", maximum=80)
         if 'learning_unit_ids' in slide:
             item['learning_unit_ids'] = ([] if slide['slide_type'] != 'content' and slide['learning_unit_ids'] == [] else
-                                         _refs(slide['learning_unit_ids'], unit_ids, 'learning_unit_ids'))
+                                         _refs(slide['learning_unit_ids'], unit_ids, f'第 {index} 页 learning_unit_ids'))
         clean.append(item)
     result = {"title": title, "slides": clean}
     if learning_units is not None:

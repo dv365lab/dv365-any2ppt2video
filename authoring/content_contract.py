@@ -1,5 +1,10 @@
 """The same effective page text limits for model prompts and validation."""
 
+# Planning fields preserve evidence for later authoring; they are not rendered
+# directly. Visible titles, bullets and diagram labels keep their own limits.
+OUTLINE_POINT_CHARS = 500
+OUTLINE_VISUAL_GOAL_CHARS = 500
+
 
 def image_reflow_rules(limits):
     return (

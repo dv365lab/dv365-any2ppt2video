@@ -100,7 +100,7 @@ def _save_rejected(planner, error, *, stage, prompt_version, candidate=None, res
             record['candidate'] = candidate
         if response is not None:
             record['response'] = response
-        prefix = 'outline-source' if stage == 'outline_source' else 'outline-local'
+        prefix = {'outline_source': 'outline-source', 'outline_schema': 'outline-schema'}.get(stage, 'outline-local')
         (directory / f'{prefix}-{uuid.uuid4().hex[:12]}.json').write_text(
             json.dumps(record, ensure_ascii=False, indent=2), encoding='utf-8')
     except OSError:

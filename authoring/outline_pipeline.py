@@ -8,7 +8,7 @@ import re
 from .llm import LLMError, LLMStructuredOutputError
 from .outline_detail import source_steps, validate_step_coverage, validate_unit_coverage
 from .outline_prompts import (structure_prompt, initial_prompt, refine_prompt, repair_prompt,
-                             recovery_prompt)
+                             recovery_prompt, OUTLINE_PROMPT_VERSION)
 from .prompts import generation_system_prompt, learning_units_prompt
 from .sources import split_text
 
@@ -564,7 +564,7 @@ def generate_file_outline(planner, sources, *, topic, audience, language, slide_
             if changed and last and learning_units_ready:
                 learning_units_ready(ledger)
 
-        def validate(value):
+        def validate_candidate(value):
             data = normalize_outline(value, template)
             if ledger is not None:
                 data['learning_units'] = ledger
@@ -598,6 +598,26 @@ def generate_file_outline(planner, sources, *, topic, audience, language, slide_
                                    detail=outline_detail, slide_count=slide_count)
             validate_unit_coverage(result, required=detailed)
             return result
+
+        def validate(value):
+            try:
+                return validate_candidate(value)
+            except (ValueError, TypeError) as error:
+                from .outline_repair import _save_rejected
+                _save_rejected(planner, error, stage='outline_schema',
+                    prompt_version=OUTLINE_PROMPT_VERSION, candidate=value,
+                    chunk_index=index, allowed_source_ids=sorted(known_ids))
+                # A schema-invalid draft is not completed progress. Retain it
+                # separately so a retry resumes repair, not another full build.
+                if isinstance(value, dict) and isinstance(value.get('slides'), list):
+                    try:
+                        pending = normalize_outline(value, template)
+                        if ledger is not None:
+                            pending['learning_units'] = ledger
+                        save_pending(pending)
+                    except (ValueError, TypeError, KeyError):
+                        pass  # The raw rejected response remains available.
+                raise
 
         if index == 0:
             prompt = initial_prompt(current, structure=state['structure'], **options)
