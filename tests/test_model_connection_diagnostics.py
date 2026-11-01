@@ -2,6 +2,8 @@
 import socket
 import ssl
 import http.client
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import threading
 import unittest
 from urllib.error import URLError
 from urllib.request import Request
@@ -101,6 +103,41 @@ class ConnectionDiagnosticsTests(unittest.TestCase):
             self.assertEqual(handler.https_open(req), 'response')
         self.assertTrue(opened.call_args.kwargs['context'].check_hostname)
         self.assertEqual(opened.call_args.kwargs['context'].verify_mode, ssl.CERT_REQUIRED)
+
+    def test_failed_handshake_then_alternate_address_can_read_response(self):
+        received = []
+        class Handler(BaseHTTPRequestHandler):
+            def do_POST(self):
+                received.append(self.rfile.read(int(self.headers['Content-Length'])))
+                self.send_response(200)
+                self.send_header('Content-Length', '2')
+                self.end_headers()
+                self.wfile.write(b'OK')
+            def log_message(self, *_args):
+                pass
+        server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+        worker = threading.Thread(target=server.serve_forever, daemon=True)
+        worker.start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(worker.join, 2)
+        self.addCleanup(server.shutdown)
+        failures = []
+        failed_socket = unittest.mock.Mock()
+        def connect_tls(connection):
+            if not failures:
+                failures.append(True)
+                connection.sock = failed_socket
+                raise ssl.SSLEOFError(8, 'simulated failed TLS handshake')
+            connection.sock = socket.create_connection(server.server_address, timeout=5)
+        conn = llm._AlternateHTTPSConnection('example.test', addresses=['192.0.2.2', '192.0.2.1'],
+                                            context=ssl.create_default_context(), timeout=5)
+        self.addCleanup(conn.close)
+        with patch.object(http.client.HTTPSConnection, 'connect', connect_tls):
+            conn.request('POST', '/v1/chat/completions', body=b'{}')
+            response = conn.getresponse()
+            self.assertEqual((response.status, response.read()), (200, b'OK'))
+        self.assertEqual(received, [b'{}'])
+        failed_socket.close.assert_called_once()
 
 
 if __name__ == '__main__':

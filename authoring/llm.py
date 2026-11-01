@@ -80,7 +80,12 @@ class _AlternateHTTPSConnection(http.client.HTTPSConnection):
                 raise
             except (ssl.SSLEOFError, ConnectionError, TimeoutError, OSError) as exc:
                 last_error = exc
-                self.close()
+                # HTTPConnection.close() also resets the request state to Idle.
+                # This runs inside endheaders(), after the state is Request-sent;
+                # only discard the failed socket so a later response can be read.
+                failed_socket, self.sock = self.sock, None
+                if failed_socket is not None:
+                    failed_socket.close()
             finally:
                 self.timeout = original_timeout
         if last_error is not None:
