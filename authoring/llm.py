@@ -7,10 +7,13 @@ from __future__ import annotations
 
 import json
 import copy
+import http.client
 import math
 import os
 import re
+import socket
 import sqlite3
+import ssl
 import threading
 import time
 from contextlib import closing, contextmanager
@@ -30,6 +33,103 @@ class LLMError(RuntimeError):
 
 class LLMConnectionError(LLMError):
     """A connection/read failure, distinct from schema or authorization errors."""
+    def __init__(self, message, *, kind='unknown'):
+        super().__init__(message)
+        self.kind = kind
+
+
+def _connection_failure(exc):
+    """Classify transport errors without exposing provider details or secrets."""
+    reason = exc.reason if isinstance(exc, error.URLError) else exc
+    if isinstance(reason, (TimeoutError, socket.timeout)):
+        return 'timeout', '连接或读取超时'
+    if isinstance(reason, socket.gaierror):
+        return 'dns', '域名解析失败'
+    if isinstance(reason, ssl.SSLEOFError):
+        return 'tls_eof', 'TLS 握手或连接被提前断开'
+    if isinstance(reason, ssl.SSLCertVerificationError):
+        return 'tls_cert', 'TLS 证书校验失败'
+    if isinstance(reason, ssl.SSLError):
+        return 'tls', 'TLS 连接失败'
+    return 'connection', '网络连接失败或中断'
+
+
+class _AlternateHTTPSConnection(http.client.HTTPSConnection):
+    """Try other resolved addresses while retaining the original TLS hostname."""
+    def __init__(self, host, *, addresses, **kwargs):
+        super().__init__(host, **kwargs)
+        self._alternate_addresses = addresses
+
+    def connect(self):
+        original_timeout = self.timeout
+        deadline = time.monotonic() + original_timeout if isinstance(original_timeout, (int, float)) else None
+        last_error = None
+        for ip in self._alternate_addresses:
+            if deadline is not None:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise TimeoutError('TLS alternate addresses timed out') from None
+                self.timeout = remaining
+            def connect_address(address, timeout=None, source_address=None):
+                return socket.create_connection((ip, address[1]), timeout, source_address)
+            self._create_connection = connect_address
+            try:
+                super().connect()  # SNI, hostname and certificate checks still use self.host.
+                return
+            except ssl.SSLCertVerificationError:
+                raise
+            except (ssl.SSLEOFError, ConnectionError, TimeoutError, OSError) as exc:
+                last_error = exc
+                self.close()
+            finally:
+                self.timeout = original_timeout
+        if last_error is not None:
+            raise last_error
+        raise OSError('No alternative HTTPS addresses')
+
+
+class _AlternateHTTPSHandler(request.HTTPSHandler):
+    def __init__(self, host, addresses):
+        super().__init__()
+        self.host, self.addresses = host, addresses
+
+    def https_open(self, req):
+        if parse.urlsplit(req.full_url).hostname != self.host:
+            return super().https_open(req)
+        def connection(host, **kwargs):
+            return _AlternateHTTPSConnection(host, addresses=self.addresses, **kwargs)
+        return self.do_open(connection, req, context=self._context)
+
+
+def _open_alternate_https(req, *, timeout):
+    url = parse.urlsplit(req.full_url)
+    addresses = list(dict.fromkeys(item[4][0] for item in socket.getaddrinfo(
+        url.hostname, url.port or 443, type=socket.SOCK_STREAM)))
+    if len(addresses) < 2:
+        raise error.URLError(ssl.SSLEOFError('No alternate TLS address'))
+    # The default socket connector starts with the first DNS answer.
+    opener = request.build_opener(request.ProxyHandler({}),
+                                  _AlternateHTTPSHandler(url.hostname, addresses[1:] + addresses[:1]))
+    return opener.open(req, timeout=timeout)
+
+
+def _open_model_url(req, *, timeout, progress=None):
+    try:
+        return request.urlopen(req, timeout=timeout)
+    except (error.URLError, ssl.SSLEOFError) as exc:
+        reason = exc.reason if isinstance(exc, error.URLError) else exc
+        trace = getattr(reason, '__traceback__', None)
+        handshake = False
+        while trace is not None:
+            handshake |= trace.tb_frame.f_code.co_name == 'do_handshake'
+            trace = trace.tb_next
+        url = parse.urlsplit(req.full_url)
+        if (not isinstance(reason, ssl.SSLEOFError) or not handshake or url.scheme != 'https'
+                or not url.hostname or request.getproxies()):
+            raise
+        if progress:
+            progress('TLS 握手提前中断，正在尝试同一域名的其他地址；继续校验证书和域名')
+        return _open_alternate_https(req, timeout=timeout)
 
 
 class LLMEmptyResponseError(LLMError):
@@ -468,7 +568,7 @@ class LLMClient:
         for attempt in range(self.config.retries + 1):
             try:
                 with self._waiting(attempt):
-                    with request.urlopen(req, timeout=self.config.timeout) as response:
+                    with _open_model_url(req, timeout=self.config.timeout, progress=self._notify) as response:
                         raw = response.read(16 * 1024 * 1024 + 1)
                 if len(raw) > 16 * 1024 * 1024:
                     raise LLMError("大模型响应过大，请减少单次生成量")
@@ -513,13 +613,15 @@ class LLMClient:
                 if images and code in {400, 413, 415, 422}:
                     hint = "当前模型或接口可能不支持图片输入，或图片过大；请改用支持视觉的模型"
                 raise LLMError(f"大模型接口返回 HTTP {code}：{hint}") from None
-            except (error.URLError, TimeoutError, OSError):
+            except (error.URLError, TimeoutError, OSError) as exc:
                 if attempt < self.config.retries:
                     self._notify(f"模型连接失败或超时，即将进行第 {attempt + 1}/{self.config.retries} 次服务重试")
                     lower_retry_reasoning()
                     time.sleep(min(2 ** attempt, 8))
                     continue
-                raise LLMConnectionError("无法连接大模型接口或请求超时，请检查网络、地址和超时配置") from None
+                kind, detail = _connection_failure(exc)
+                raise LLMConnectionError(f"无法连接大模型接口或请求超时：{detail}；请检查网络、地址和超时配置",
+                                         kind=kind) from None
             except (ValueError, UnicodeError):
                 raise LLMError("大模型接口未返回有效 JSON 响应，请检查接口模式和地址") from None
         try:

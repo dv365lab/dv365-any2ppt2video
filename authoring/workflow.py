@@ -85,6 +85,20 @@ def _write_json(path: Path, value) -> None:
     os.replace(temporary, path)
 
 
+def _backup_outline_progress(path: Path, original: bytes) -> Path:
+    """Retain an incompatible draft before a new source fingerprint can replace it."""
+    if path.read_bytes() != original:
+        raise ValueError('大纲进度在读取后发生变化，请停止重复任务后重试；未覆盖原进度')
+    backup = path.with_name(f'outline_progress.previous-{hashlib.sha256(original).hexdigest()[:16]}.json')
+    try:
+        with backup.open('xb') as stream:
+            stream.write(original)
+    except FileExistsError:
+        if backup.read_bytes() != original:
+            raise ValueError('已有大纲备份与原进度不一致；未覆盖原进度') from None
+    return backup
+
+
 def _read_json(path: Path):
     return json.loads(path.read_text(encoding='utf-8-sig'))
 
@@ -567,11 +581,16 @@ def run_workflow(sources, output=None, *, template, landppt_root=None,
             checkpoint = None
             if not force and progress_path.is_file():
                 try:
-                    saved_progress = _read_json(progress_path)
-                    if isinstance(saved_progress, dict) and saved_progress.get('key') == unit_key:
+                    previous_bytes = progress_path.read_bytes()
+                    saved_progress = json.loads(previous_bytes.decode('utf-8-sig'))
+                except (OSError, ValueError, UnicodeError):
+                    saved_progress = None
+                if isinstance(saved_progress, dict):
+                    if saved_progress.get('key') == unit_key:
                         checkpoint = saved_progress.get('state')
-                except (OSError, ValueError):
-                    pass
+                    else:
+                        backup = _backup_outline_progress(progress_path, previous_bytes)
+                        emit(f'资料或模型配置已变化，旧大纲断点已另存：{backup}；新资料将重新校验')
             def save_outline_progress(value):
                 _write_json(progress_path, {'key': unit_key, 'state': value})
             units_path = work / 'learning_units.json'

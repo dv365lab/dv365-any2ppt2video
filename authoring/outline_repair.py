@@ -5,6 +5,7 @@ import copy
 import hashlib
 import json
 import re
+import time
 from dataclasses import replace
 from pathlib import Path
 import uuid
@@ -96,6 +97,8 @@ def _save_rejected(planner, error, *, stage, prompt_version, candidate=None, res
                   'error': str(error), 'error_type': type(error).__name__, **metadata}
         if isinstance(error, LLMRateLimitError):
             record['retry_after'] = error.retry_after
+        if isinstance(error, LLMConnectionError):
+            record['connection_kind'] = error.kind
         if candidate is not None:
             record['candidate'] = candidate
         if response is not None:
@@ -225,18 +228,21 @@ def _request_pages(planner, *, units, sources, template, options, page=None, cap
                 service_retries += 1
             except LLMConnectionError as error:
                 save_rejected(error)
-                if (not isinstance(planner.client, LLMClient) or service_retries >= planner.client.config.retries
-                        or connection_retries >= 1):
+                if not isinstance(planner.client, LLMClient) or service_retries >= planner.client.config.retries:
                     raise
-                # Respect the profile for one timeout retry without nesting
+                # Respect the profile's retry budget without nesting
                 # transport retries or widening this group's output budget.
                 retry_config = replace(config, timeout=planner.client.config.timeout, retries=0)
                 active_client = LLMClient(retry_config, progress=planner.progress,
                                           heartbeat_interval=client.heartbeat_interval)
                 connection_retries += 1
                 service_retries += 1
-                planner.progress(f'局部补页连接或响应超时：仅重试本组一次，使用配置超时 {retry_config.timeout:g} 秒；'
+                delay = min(2 ** (connection_retries - 1), 8)
+                planner.progress(f'局部补页连接或响应失败：等待 {delay} 秒后重试本组 '
+                                 f'（第 {service_retries}/{planner.client.config.retries} 次），'
+                                 f'使用配置超时 {retry_config.timeout:g} 秒；'
                                  '保留其他页面，输出上限不变，不叠加服务重试')
+                time.sleep(delay)
 
     try:
         return generate(prompt)['slides']

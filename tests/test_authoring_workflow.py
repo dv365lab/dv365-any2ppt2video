@@ -15,6 +15,19 @@ import authoring.workflow as workflow
 
 
 class WorkflowTests(unittest.TestCase):
+    def test_changed_generation_key_preserves_old_pending_outline_before_replanning(self):
+        self.work.mkdir(parents=True)
+        previous = {'key': 'old-key', 'state': {'pending_outline': {'title': '已有大纲', 'slides': [1, 2]}}}
+        original = json.dumps(previous, ensure_ascii=False, indent=2).encode('utf-8')
+        (self.work / 'outline_progress.json').write_bytes(original)
+        self.planner.return_value.generate_outline.side_effect = RuntimeError('服务中断')
+        with self.assertRaisesRegex(RuntimeError, '服务中断'):
+            run_workflow([self.source], self.output, **self.options)
+        saved = list(self.work.glob('outline_progress.previous-*.json'))
+        self.assertEqual(len(saved), 1)
+        self.assertEqual(saved[0].read_bytes(), original)
+        self.assertEqual((self.work / 'outline_progress.json').read_bytes(), original)
+
     def test_pdf_ocr_fallback_is_connected_to_normal_workflow(self):
         import pymupdf as fitz
         from PIL import Image

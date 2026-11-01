@@ -39,10 +39,26 @@ class LocalOutlineTransportTests(unittest.TestCase):
 
     def test_retry_is_bounded_and_propagates_second_transport_failure(self):
         planner = Planner(LLMClient(LLMConfig(model='test', retries=2)), visuals='off')
-        with patch.object(LLMClient, 'complete', side_effect=LLMConnectionError('响应超时')) as complete:
+        with patch('authoring.outline_repair.time.sleep'), \
+                patch.object(LLMClient, 'complete', side_effect=LLMConnectionError('响应超时')) as complete:
             with self.assertRaises(LLMConnectionError):
                 self.request(planner)
-        self.assertEqual(complete.call_count, 2)
+        self.assertEqual(complete.call_count, 3)
+
+    def test_two_transient_failures_use_configured_retry_budget_and_preserve_request(self):
+        planner = Planner(LLMClient(LLMConfig(model='test', timeout=600, retries=2)), visuals='off')
+        calls = []
+        def complete(client, system, prompt):
+            calls.append((client.config, prompt))
+            if len(calls) < 3:
+                raise LLMConnectionError('暂时无法连接')
+            return self.response
+        with patch('authoring.outline_repair.time.sleep') as sleep, patch.object(LLMClient, 'complete', complete):
+            pages = self.request(planner)
+        self.assertEqual([config.timeout for config, _ in calls], [90, 600, 600])
+        self.assertEqual(len({prompt for _, prompt in calls}), 1)
+        self.assertEqual([call.args[0] for call in sleep.call_args_list], [1, 2])
+        self.assertEqual(pages[0]['learning_unit_ids'], ['unit_29'])
 
     def test_explicit_zero_retries_is_respected(self):
         planner = Planner(LLMClient(LLMConfig(model='test', retries=0)), visuals='off')
