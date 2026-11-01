@@ -208,22 +208,30 @@ def collect_assets(documents, output_dir, *, max_assets=200, pdf_figures=False):
         groups = document.metadata.get('pdf_build_groups') if pdf_figures else None
         finals = {group[-1]: group for group in groups or []}
         with fitz.open(path) as pdf:
+            from .figures import pdf_footer_boxes
+            footers = pdf_footer_boxes(pdf) if pdf_figures else {}
             for number, page in enumerate(pdf, 1):
                 locator = f'第 {number} 页'
                 if finals and number not in finals:
                     continue  # an earlier build step; its final frame is processed instead
                 figure_boxes = []
                 if pdf_figures:
-                    figure_boxes = pdf_figures_of(document, pdf, page, number, finals.get(number, [number]), locator)
+                    figure_boxes = pdf_figures_of(document, pdf, page, number, finals.get(number, [number]),
+                                                   locator, footers.get(number, []))
                 area = page.rect.get_area()
                 for image in page.get_images(full=True):
                     xref, mask, width, height = image[:4]
                     if pdf_figures:
                         rects = page.get_image_rects(xref)
+                        footer_rects = [fitz.Rect(box[0] * page.rect.width, box[1] * page.rect.height,
+                                                 box[2] * page.rect.width, box[3] * page.rect.height)
+                                        for box in footers.get(number, [])]
                         # Whole-page screenshots are the slide itself, and images inside a
                         # detected figure are already part of that complete crop.
                         if rects and all(rect.get_area() >= .8 * area or any(
-                                (rect & box).get_area() >= .7 * rect.get_area() for box in figure_boxes) for rect in rects):
+                                (rect & box).get_area() >= .7 * rect.get_area() for box in figure_boxes)
+                                or any((rect & box).get_area() >= .5 * rect.get_area() for box in footer_rects)
+                                for rect in rects):
                             continue
                     if width * height > MAX_IMAGE_PIXELS:
                         warn(document, f'{locator} 图片分辨率过大，未自动选用。')
@@ -236,14 +244,14 @@ def collect_assets(documents, output_dir, *, max_assets=200, pdf_figures=False):
                     register(document, blob, _source_refs(document, locator), page.get_text().strip()[:240],
                              locator, f'PDF xref {xref}')
 
-    def pdf_figures_of(document, pdf, page, number, build_pages, locator):
+    def pdf_figures_of(document, pdf, page, number, build_pages, locator, footers=()):
         import pymupdf as fitz
         from .figures import page_figures, png_bytes
         refs = _source_refs(document, locator)
         if not refs:
             return []
         try:
-            image, zoom, found = page_figures(page)
+            image, zoom, found = page_figures(page, footer_boxes=footers)
         except (OSError, ValueError, RuntimeError) as error:
             warn(document, f'{locator} 结构图检测失败（{type(error).__name__}），保留原页面文字。')
             return []

@@ -12,9 +12,10 @@ single deck:
   clustered, short labels around them are attached, aligned sub-figures (for
   example stacked examples or left/right comparisons) are merged, and prose
   paragraphs are kept out of the figure.
-* Cleanup: prose that unavoidably falls inside the rectangular crop is painted
-  with the page background, and small laser-pointer dots from recorded slides
-  are removed.
+* Cleanup: isolated footer logos/page counters are confirmed from repeated
+  corner positions or a footer-number/logo pair before figure detection.
+  Prose bullets remain with their paragraphs; prose inside a rectangular crop
+  and small laser-pointer dots are removed without changing diagram pixels.
 """
 from __future__ import annotations
 
@@ -24,7 +25,7 @@ import io
 
 from PIL import Image, ImageChops, ImageDraw
 
-FIGURE_GEOMETRY_VERSION = 1
+FIGURE_GEOMETRY_VERSION = 2
 _FOREGROUND_THRESHOLD = 28
 _MAX_ANALYSIS_WIDTH = 1600
 
@@ -259,6 +260,18 @@ def _mark_prose(groups, width, height):
                 if below and aligned and abs(h - lh) <= .45 * max(h, lh):
                     group.prose = changed = True
                     break
+    # A bullet's small square/dot can be too far from its text to form one
+    # connected text group. Keep it with that paragraph, not with the diagram.
+    lines = [group for group in groups if group.prose]
+    for group in groups:
+        w, h = group.box[2] - group.box[0], group.box[3] - group.box[1]
+        if group.prose or not (0 < w <= .015 * width and 0 < h <= .025 * height
+                               and .5 <= w / h <= 1.8):
+            continue
+        if any(0 <= line.box[0] - group.box[2] <= 2.2 * (line.box[3] - line.box[1])
+               and _overlap(group.box[1], group.box[3], line.box[1], line.box[3]) >= .5 * h
+               for line in lines):
+            group.prose = True
 
 
 def _prose_between(a, b, groups):
@@ -484,6 +497,71 @@ def _thumbnail(page, width=320):
     return Image.frombytes('RGB', (pixmap.width, pixmap.height), pixmap.samples)
 
 
+def _footer_candidates(image):
+    """Small, detached page-corner marks, never graphics connected to the figure."""
+    background = background_color(image)
+    if background is None:
+        return []
+    width, height = image.size
+    mask = foreground_mask(image, background)
+    components = [c for c in connected_components(mask) if c.area >= 2]
+    def corner(box):
+        x0, y0, x1, y1 = box
+        return (y0 >= .9 * height and y1 - y0 <= .09 * height and x1 - x0 <= .14 * width
+                and (x1 <= .22 * width or x0 >= .78 * width))
+    footers = [c for c in components if corner(c.box)]
+    core = [c for c in components if not corner(c.box) and _is_seed(c, width, height)
+            and not _is_decoration(c, width, height)]
+    candidates = []
+    for group in _text_groups(footers):
+        if not corner(group.box):
+            continue
+        # A detached label next to a real node/connector still belongs to it.
+        near = (group.box[0] - .035 * width, group.box[1] - .04 * height,
+                group.box[2] + .035 * width, group.box[3] + .04 * height)
+        near_figure = any(_intersects(component.box, near) and any(
+                near[1] <= y < near[3] and x0 < near[2] and x1 > near[0]
+                for y, x0, x1 in component.runs) for component in core)
+        x0, y0, x1, y1 = group.box
+        kind = 'graphic' if y1 - y0 >= .03 * height else 'text'
+        if kind == 'text' and (y0 < .94 * height or y1 - y0 < .006 * height):
+            continue  # detached punctuation in a body paragraph is not a page counter
+        side = 'left' if x1 <= .22 * width else 'right'
+        candidates.append({'box': tuple(value / size for value, size in
+            zip(group.box, (width, height, width, height))), 'kind': kind, 'side': side,
+            'near_figure': near_figure,
+            'signature': mask.crop(group.box).resize((24, 24), Image.Resampling.NEAREST).tobytes()})
+    return candidates
+
+
+def pdf_footer_boxes(pdf):
+    """Confirm page furniture from repeated corner positions or a footer-number/logo pair.
+
+    Analysis uses complete connected components, so a diagram touching a corner
+    is not cut at a fixed margin. Lone, unconfirmed corner annotations stay intact.
+    Returned boxes are normalized to the page, independently of render resolution.
+    """
+    pages = [_footer_candidates(_thumbnail(page, width=640)) for page in pdf]
+    result = {}
+    for number, candidates in enumerate(pages, 1):
+        paired = (any(c['side'] == 'left' and c['kind'] == 'text' and not c['near_figure'] for c in candidates)
+                  and any(c['side'] == 'right' and c['kind'] == 'graphic' and not c['near_figure'] for c in candidates))
+        boxes = []
+        for candidate in candidates:
+            box = candidate['box']
+            def matches(other):
+                return (other['kind'] == candidate['kind'] and other['side'] == candidate['side']
+                        and max(abs(a - b) for a, b in zip(box, other['box'])) <= .018
+                        and (candidate['kind'] == 'text' or sum(a != b for a, b in zip(
+                            candidate['signature'], other['signature'])) <= .12 * 24 * 24))
+            repeated = sum(any(matches(other) for other in page) for page in pages)
+            isolated = any(matches(other) and not other['near_figure'] for page in pages for other in page)
+            if (paired and not candidate['near_figure']) or (repeated >= max(2, min(3, len(pages))) and isolated):
+                boxes.append(box)
+        result[number] = boxes
+    return result
+
+
 def _contained(earlier, later):
     """True when ``later`` keeps almost every visible pixel of ``earlier``."""
     if earlier.size != later.size:
@@ -535,7 +613,7 @@ def page_image(page, *, max_width=2600):
     return Image.frombytes('RGB', (pixmap.width, pixmap.height), pixmap.samples), zoom
 
 
-def page_figures(page):
+def page_figures(page, *, footer_boxes=()):
     """Return [(region, cropped PIL image)] and the full page image for one PDF page.
 
     Pointer dots are removed from the page image as well: the vision model
@@ -544,5 +622,12 @@ def page_figures(page):
     image, zoom = page_image(page)
     image, _count = remove_pointer_dots(image)
     background = background_color(image)
+    if background is not None and footer_boxes:
+        draw = ImageDraw.Draw(image)
+        pad = max(2, round(image.width / 640))
+        for box in footer_boxes:
+            x0, y0, x1, y1 = (round(value * size) for value, size in
+                              zip(box, (image.width, image.height, image.width, image.height)))
+            draw.rectangle((x0 - pad, y0 - pad, x1 + pad, y1 + pad), fill=background)
     regions = detect_figures(image)
     return image, zoom, [(region, crop_figure(image, region, background)) for region in regions]
