@@ -15,6 +15,29 @@ import authoring.workflow as workflow
 
 
 class WorkflowTests(unittest.TestCase):
+    def test_pdf_ocr_fallback_is_connected_to_normal_workflow(self):
+        import pymupdf as fitz
+        from PIL import Image
+        path = self.root / 'intro.pdf'
+        with fitz.open() as pdf:
+            for color in ('white', 'gray'):
+                stream = io.BytesIO()
+                Image.new('RGB', (640, 360), color).save(stream, format='PNG')
+                page = pdf.new_page(width=640, height=360)
+                page.insert_image(page.rect, stream=stream.getvalue())
+            pdf.save(path)
+        with patch('authoring.sources._ocr_page', side_effect=['', '复位信号保持两个时钟周期，随后检查空闲状态。']), \
+                patch('authoring.pdf_ocr.PDFOCRFallback') as factory:
+            factory.return_value.return_value = {'kind': 'blank', 'text': '', 'reason': '背景过场'}
+            result = run_workflow([path], self.output, **self.options, ocr=True)
+        self.assertEqual(result['status'], 'complete')
+        factory.assert_called_once()
+        self.assertEqual(factory.call_args.args[1], self.work / 'source_readings')
+        factory.return_value.assert_called_once()
+        saved = json.loads((self.work / 'sources.json').read_text(encoding='utf-8'))[0]
+        self.assertEqual(saved['sections'][0]['locator'], '第 2 页')
+        self.assertEqual(saved['metadata']['ocr_fallback_pages'][0]['page'], 1)
+
     def test_learning_units_saved_before_outline_failure_and_reused_on_resume(self):
         def interrupted(sources, **kwargs):
             units = self.make_outline(sources, slide_count=2)['learning_units']

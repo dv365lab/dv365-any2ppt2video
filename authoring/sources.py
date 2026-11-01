@@ -359,7 +359,7 @@ def _read_image(path, document, max_chars, ocr, language, tessdata, asset_dir, a
 
 def _read_pdf(path: Path, document: SourceDocument, max_chars: int, asset_dir: Path | None,
               ocr: bool, ocr_language: str, tessdata: str | None, allow_image_only: bool,
-              collapse_builds: bool = False) -> None:
+              collapse_builds: bool = False, ocr_fallback=None) -> None:
     import pymupdf as fitz
     try:
         pdf = fitz.open(path)
@@ -395,11 +395,29 @@ def _read_pdf(path: Path, document: SourceDocument, max_chars: int, asset_dir: P
             if needs_ocr:
                 if ocr:
                     recognized = _ocr_page(page, ocr_language, tessdata)
+                    method = 'OCR'
+                    if not recognized.strip() and ocr_fallback is not None:
+                        from .pdf_ocr import validate_page_reading
+                        try:
+                            reading = validate_page_reading(ocr_fallback(page, locator))
+                        except (ValueError, RuntimeError) as error:
+                            raise SourceExtractionError(f'{path.name} {locator} OCR 为空，整页视觉核对失败：{error}') from error
+                        if reading['kind'] == 'unreadable':
+                            raise SourceExtractionError(f'{path.name} {locator} 有内容但 OCR 和视觉识别均无法可靠辨认：'
+                                                        f'{reading["reason"]}；请检查原页清晰度。')
+                        document.metadata.setdefault('ocr_fallback_pages', []).append({'page': index, **reading})
+                        if reading['kind'] in {'blank', 'decoration'}:
+                            document.warnings.append(f'{locator} 经整页视觉核对为无实质内容的空白/片头页，'
+                                                     f'已略过：{reading["reason"]}')
+                            continue
+                        recognized, method = reading['text'], '视觉识别（OCR 为空）'
+                        document.metadata.setdefault('vision_pages', []).append(index)
                     if not recognized.strip():
                         raise SourceExtractionError(f'{path.name} {locator} 的 OCR 未识别到文本，请检查扫描质量或语言设置。')
                     text = recognized
-                    document.metadata.setdefault('ocr_pages', []).append(index)
-                    document.warnings.append(f'{locator} 使用 OCR；关键数字、术语及表格需校对。')
+                    if method == 'OCR':
+                        document.metadata.setdefault('ocr_pages', []).append(index)
+                    document.warnings.append(f'{locator} 使用 {method}；关键数字、术语及表格需校对。')
                     document.metadata.update({'ocr_engine': 'PyMuPDF/Tesseract', 'ocr_language': ocr_language,
                                               'ocr_tessdata': _resolve_tessdata(tessdata, ocr_language)})
                 elif allow_image_only and asset_dir is not None:
@@ -425,7 +443,8 @@ def extract_source(path: str | Path, *, source_id: str | None = None,
                    max_chunk_chars: int = 6000, asset_dir: str | Path | None = None,
                    ocr: bool = False, ocr_language: str = 'chi_sim+eng',
                    tessdata: str | Path | None = None,
-                   allow_image_only: bool = False, collapse_builds: bool = False) -> SourceDocument:
+                   allow_image_only: bool = False, collapse_builds: bool = False,
+                   ocr_fallback=None) -> SourceDocument:
     """Extract one source. Raster/scanned inputs require OCR or explicit vision handoff.
 
     ``collapse_builds`` reads only the final page of PDF progressive-build chains.
@@ -464,7 +483,7 @@ def extract_source(path: str | Path, *, source_id: str | None = None,
                     str(tessdata) if tessdata else None, asset_dir, allow_image_only)
     else:
         _read_pdf(source, document, max_chunk_chars, Path(asset_dir).resolve() if asset_dir else None,
-                  ocr, ocr_language, str(tessdata) if tessdata else None, allow_image_only, collapse_builds)
+                  ocr, ocr_language, str(tessdata) if tessdata else None, allow_image_only, collapse_builds, ocr_fallback)
     if not document.sections:
         raise SourceExtractionError(f'{source.name}: 没有可提取的文本内容，请检查文件；图片资料请先 OCR。')
     document.metadata['chunk_count'] = len(document.sections)

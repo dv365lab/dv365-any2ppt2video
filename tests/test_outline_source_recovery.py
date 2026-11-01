@@ -315,6 +315,37 @@ class OutlineSourceRecoveryTests(unittest.TestCase):
         self.assertEqual(result['learning_units'][-1]['facts'], ['原文可辨标注：Camera、CPU、HDMI'])
         self.assertEqual(len(result['slides']), len(self.pending['slides']) + 1)
 
+    def test_verbatim_continuations_receive_unique_ids_and_keep_every_quote(self):
+        self.planner.assets = [self.diagram_asset()]
+        quotes = ["reg [31:0] dout;", "always @ (posedge clk or negedge rstn)",
+                  "begin: dff_enable", "if (!rstn)", "dout <= 32'h0;",
+                  "else if (en)", "dout <= din;", "end"]
+        self.sources[-1]['text'] = '\n'.join(quotes)
+        response = {'source_kind': 'mixed', 'learning_units': [
+            {**self.missing_unit, 'source_quotes': quotes}]}
+        before = copy.deepcopy(response)
+        saved = []
+        result, complete = self.generate([response], checkpoint=self.checkpoint(),
+                                         checkpoint_ready=saved.append)
+        recovered = result['learning_units'][len(self.units):]
+        self.assertEqual(complete.call_count, 1)
+        self.assertEqual(len(recovered), 2)
+        self.assertEqual(len({item['id'] for item in result['learning_units']}), len(self.units) + 2)
+        self.assertTrue(recovered[-1]['title'].endswith('（续 2）'))
+        facts = '\n'.join(fact for item in recovered for fact in item['facts'])
+        for quote in quotes:
+            self.assertIn(quote, facts)
+        self.assertEqual(result['slides'][:len(self.pending['slides'])], self.pending['slides'])
+        for item, slide in zip(recovered, result['slides'][len(self.pending['slides']):]):
+            self.assertEqual(slide['learning_unit_ids'], [item['id']])
+            self.assertEqual(slide['source_refs'], ['doc:s0003'])
+            self.assertEqual(slide['content_points'][:-1], item['facts'])
+        self.assertEqual(saved[-1]['next_chunk'], 2)
+        self.assertEqual(response, before)
+        resumed, complete = self.generate([], checkpoint=saved[-1])
+        complete.assert_not_called()
+        self.assertEqual(resumed, result)
+
     def test_multiple_new_units_keep_successful_pages_when_later_page_times_out(self):
         second = {**self.missing_unit, 'id': 'local_02', 'title': '第二个独立任务'}
         saved = []

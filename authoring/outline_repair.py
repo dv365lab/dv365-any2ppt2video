@@ -490,15 +490,17 @@ facts 为 1–4 条，每条最多 200 字符；所有 source_refs 只能为 ["{
             if not checked:
                 raise ValueError(failures[0])
             raw = checked
-        units = validate_learning_units(raw, {source_id})
+        # Assign IDs after quote splitting: continuations inherit the model's
+        # ID, but each program-created unit needs its own stable identity.
+        # Local IDs are namespaced so they cannot overwrite verified units or
+        # change bindings on already generated pages.
+        prefix = 'source_' + hashlib.sha256(source_id.encode('utf-8')).hexdigest()[:16]
+        units = validate_learning_units(
+            [{**unit, 'id': f'{prefix}_{index}'} for index, unit in enumerate(raw, 1)], {source_id})
         if len(units) > capacity:
             raise ValueError(f'遗漏来源补充单元最多 {capacity} 个')
-        # Local IDs are namespaced so a model's unit_01 cannot overwrite a
-        # verified unit or change bindings on already generated pages.
-        prefix = 'source_' + hashlib.sha256(source_id.encode('utf-8')).hexdigest()[:16]
         return {'source_kind': kind, 'verbatim': verbatim, 'dropped': list(dict.fromkeys(dropped)),
-                'learning_units': [{**unit, 'id': f'{prefix}_{index}'}
-                                   for index, unit in enumerate(units, 1)]}
+                'learning_units': units}
 
     client = planner.client
     call_options = {}

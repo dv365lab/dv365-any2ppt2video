@@ -483,6 +483,8 @@ def validate_slide_content(data: dict[str, Any], source_ids: set[str], expected:
     # Capacity does not depend on the diagram already passing validation.
     has_visual = isinstance(raw_visual, dict) and raw_visual.get('kind') not in (None, 'none')
     capacity = page_text_limits(expected['layout'], raw_visual.get('kind') if isinstance(raw_visual, dict) else None, template, english_only)
+    if not english_only and expected['layout'] == 'content':
+        data = {**data, 'bullets': _reflow_identifier_bullets(data.get('bullets'), capacity['bullet_chars'])}
     prose_limits = ENGLISH_PROSE_GUARDS if english_only else capacity
     if has_visual and expected["layout"] != "content":
         errors.append("有图示或来源图片的页面使用 content 版式，封面/双栏/过渡保持原模板")
@@ -559,6 +561,46 @@ def _split_long_bullets(bullets: Any, max_chars: int, max_count: int) -> Any:
                 result[position:position + 1] = [head, tail]
                 changed = True
                 break
+    return result
+
+
+def _reflow_identifier_bullets(bullets, maximum):
+    """Repartition adjacent bare identifier lists, keeping every token and row.
+
+    Prose, category prefixes and code literals delimit runs; their attribution
+    must never change. Already fitting lists keep their original grouping.
+    """
+    if not isinstance(bullets, list) or not all(isinstance(text, str) for text in bullets):
+        return bullets
+    result, position = list(bullets), 0
+    while position < len(bullets):
+        start = position
+        while position < len(bullets) and re.fullmatch(
+                r'[A-Za-z_][A-Za-z0-9_]*(?:、[A-Za-z_][A-Za-z0-9_]*)+', bullets[position]):
+            position += 1
+        if position == start:
+            position += 1
+            continue
+        run = bullets[start:position]
+        if len(run) < 2 or all(len(text) <= maximum for text in run):
+            continue
+        tokens = [token for text in run for token in text.split('、')]
+        if any(len(token) > maximum for token in tokens):
+            continue
+        packed, current = [], []
+        for token in tokens:
+            if current and len('、'.join([*current, token])) > maximum:
+                packed.append(current)
+                current = []
+            current.append(token)
+        packed.append(current)
+        while len(packed) < len(run):
+            index = max(range(len(packed)), key=lambda index: len(packed[index]))
+            group = packed[index]
+            middle = len(group) // 2
+            packed[index:index + 1] = [group[:middle], group[middle:]]
+        if len(packed) == len(run):
+            result[start:position] = ['、'.join(group) for group in packed]
     return result
 
 

@@ -415,6 +415,10 @@ def run_workflow(sources, output=None, *, template, landppt_root=None,
     # Read source material fully before generation. Scanned pages trigger local OCR.
     emit('读取资料：提取正文、表格、页码与原始 Notes')
     source_options = {}
+    if ocr and any(path.suffix.lower() == '.pdf' for path in source_paths):
+        from .pdf_ocr import PDFOCRFallback
+        source_options['ocr_fallback'] = PDFOCRFallback(
+            LLMClient(configs['slide_generation']), work / 'source_readings', progress=emit)
     office_formats = {'.pptx', '.potx', '.docx', '.doc', '.word'}
     if english_only and visuals == 'auto' and any(path.suffix.lower() in office_formats for path in source_paths):
         from .office_sources import extract_office_source
