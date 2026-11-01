@@ -15,6 +15,27 @@ import authoring.workflow as workflow
 
 
 class WorkflowTests(unittest.TestCase):
+    def test_fitting_mixed_chinese_body_survives_generation_notes_and_cache_resume(self):
+        original_content = self.make_content
+        def mixed_content(outline, slide, sources, **kwargs):
+            result = original_content(outline, slide, sources, **kwargs)
+            result['bullets'] = [
+                'Non-cacheable场景：INC-ONC、IWT/OWT、IWB-OWT/IWT-OWB、Device/S.O',
+                'Non-Shareable场景：页表标记为非共享，或共享但不扩展到其他集群(BROADCAST*=0)']
+            return result
+        self.planner.return_value.generate_slide_content.side_effect = mixed_content
+        options = {**self.options, 'notes_words': None}
+        result = run_workflow([self.source], self.output, **options)
+        self.assertEqual(result['status'], 'complete')
+        content = json.loads((self.work / 'contents/001.json').read_text(encoding='utf-8'))
+        self.assertGreater(len(content['bullets'][0]), 50)
+        self.assertIn('IWB-OWT/IWT-OWB', content['bullets'][0])
+        self.assertIn('BROADCAST*=0', content['bullets'][1])
+        self.assertTrue((self.work / 'slides/001.json').is_file())
+        run_workflow([self.source], self.output, **options)
+        self.assertEqual(self.planner.return_value.generate_slide_content.call_count, 2)
+        self.assertEqual(self.planner.return_value.generate_notes.call_count, 2)
+
     def test_changed_generation_key_preserves_old_pending_outline_before_replanning(self):
         self.work.mkdir(parents=True)
         previous = {'key': 'old-key', 'state': {'pending_outline': {'title': '已有大纲', 'slides': [1, 2]}}}

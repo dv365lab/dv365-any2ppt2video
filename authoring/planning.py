@@ -308,7 +308,14 @@ def validate_visual(data: Any, source_ids: set[str], assets=None, *, english_onl
     return result
 
 
-def validate_template_content(slide: dict[str, Any], template: dict[str, Any] | None, *, english_only=False) -> dict[str, Any]:
+def _measured_body(slide, enabled):
+    visual = slide.get('visual')
+    return (enabled and slide.get('layout') == 'content'
+            and (visual is None or isinstance(visual, dict) and visual.get('kind') in (None, 'none')))
+
+
+def validate_template_content(slide: dict[str, Any], template: dict[str, Any] | None, *,
+                              english_only=False, measured_body=False) -> dict[str, Any]:
     """Check template structure and legacy Chinese capacity estimates.
 
     English editable text uses schema guards here and measured fit at render.
@@ -344,7 +351,7 @@ def validate_template_content(slide: dict[str, Any], template: dict[str, Any] | 
         fail(f"bullets 超出模板容量，最多 {maximum} 条，当前 {len(slide['bullets'])}", 'bullets')
     # Template character estimates were derived from CJK examples. English
     # titles/body/columns use the real font and geometry checked by the renderer.
-    maximum = None if english_only else limits.get("bullet_chars")
+    maximum = None if english_only or _measured_body(slide, measured_body) else limits.get("bullet_chars")
     if maximum is not None and any(len(bullet) > maximum for bullet in slide["bullets"]):
         fail(f"每条 bullet 超出模板容量，最多 {maximum} 字符", 'bullets')
     maximum = None if english_only else limits.get("bullet_chars_total", limits.get(f"{slide['layout']}_bullet_chars_total"))
@@ -460,7 +467,7 @@ def _normalize_display_citations(data, source_ids):
 
 
 def validate_slide_content(data: dict[str, Any], source_ids: set[str], expected: dict[str, Any],
-                           assets=None, template=None, *, english_only=False) -> dict[str, Any]:
+                           assets=None, template=None, *, english_only=False, measured_body=False) -> dict[str, Any]:
     data = fold_stray_columns(data, expected["layout"])
     data = _normalize_display_citations(data, source_ids)
     errors, repair_paths = [], set()
@@ -486,6 +493,9 @@ def validate_slide_content(data: dict[str, Any], source_ids: set[str], expected:
     if not english_only and expected['layout'] == 'content':
         data = {**data, 'bullets': _reflow_identifier_bullets(data.get('bullets'), capacity['bullet_chars'])}
     prose_limits = ENGLISH_PROSE_GUARDS if english_only else capacity
+    if (not english_only and expected.get('visual_kind') in (None, 'none')
+            and _measured_body({**data, 'layout': expected['layout']}, measured_body)):
+        prose_limits = {**capacity, 'bullet_chars': 500}
     if has_visual and expected["layout"] != "content":
         errors.append("有图示或来源图片的页面使用 content 版式，封面/双栏/过渡保持原模板")
         repair_paths.add('visual')
@@ -522,7 +532,8 @@ def validate_slide_content(data: dict[str, Any], source_ids: set[str], expected:
             "layout": expected["layout"], "slide_type": expected["slide_type"]}
     if visual is not None:
         result["visual"] = visual
-    check(lambda: validate_template_content(result, template, english_only=english_only), result, ('title', 'subtitle', 'bullets', 'columns'))
+    check(lambda: validate_template_content(result, template, english_only=english_only,
+                                            measured_body=measured_body), result, ('title', 'subtitle', 'bullets', 'columns'))
     if errors:
         if (isinstance(raw_visual, dict) and raw_visual.get('kind') == 'image'
                 and repair_paths & {'bullets', 'visual.caption'}):
@@ -537,8 +548,8 @@ def validate_slide_content(data: dict[str, Any], source_ids: set[str], expected:
 
 
 def validate_slide(data: dict[str, Any], source_ids: set[str], expected: dict[str, Any],
-                   notes_min_chars: int = 60, assets=None, *, english_only=False) -> dict[str, Any]:
-    return {**validate_slide_content(data, source_ids, expected, assets, english_only=english_only),
+                   notes_min_chars: int = 60, assets=None, *, english_only=False, measured_body=False) -> dict[str, Any]:
+    return {**validate_slide_content(data, source_ids, expected, assets, english_only=english_only, measured_body=measured_body),
             "notes": validate_notes(data.get("notes"), notes_min_chars)}
 
 
@@ -767,10 +778,13 @@ class Planner:
     def __init__(self, client: LLMClient, *, max_source_chars: int = 60000,
                  progress: Callable[[str], Any] | None = None, assets=None, visuals: str = "auto",
                  content_validator: Callable[[dict[str, Any]], Any] | None = None, rejected_dir=None,
-                 english_only: bool = False, english_auditor=None):
+                 english_only: bool = False, english_auditor=None, measured_body: bool = False):
         if not 4000 <= max_source_chars <= 1000000:
             raise ValueError("max_source_chars 必须在 4000–1000000 之间")
         self.client = client
+        if measured_body and content_validator is None:
+            raise ValueError('启用正文实测时必须提供页面版式校验器')
+        self.measured_body = measured_body
         self.english_only = english_only
         self.english_auditor = english_auditor
         if english_only and english_auditor is None:
@@ -828,7 +842,8 @@ class Planner:
 
     def _checked_content(self, data, source_ids, expected, template):
         data = bind_planned_asset(data, expected, self.assets, template, english_only=self.english_only)
-        result = validate_slide_content(data, source_ids, expected, self.assets, template, english_only=self.english_only)
+        result = validate_slide_content(data, source_ids, expected, self.assets, template,
+                                        english_only=self.english_only, measured_body=self.measured_body)
         if self.visuals == "off":
             if result.get("visual", {}).get("kind") not in (None, "none"):
                 raise ValueError("本次 visuals=off，请以完整文字和原模板表达内容，不输出 visual")
@@ -994,7 +1009,8 @@ class Planner:
         if self.english_only:
             language = 'en-US'
         sources = self._sources(sources)
-        content = validate_slide_content(slide, {source["id"] for source in sources}, slide, self.assets, english_only=self.english_only)
+        content = validate_slide_content(slide, {source["id"] for source in sources}, slide, self.assets,
+                                         english_only=self.english_only, measured_body=self.measured_body)
         if self.english_only:
             validate_english_content(content)
         selected = [source for source in sources if source["id"] in content["source_refs"]]

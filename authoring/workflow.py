@@ -609,7 +609,7 @@ def run_workflow(sources, output=None, *, template, landppt_root=None,
                 emit('讲解单元台账已保存；大纲请求失败后可继续复用')
             planner = Planner(LLMClient(configs['outline']), max_source_chars=max_source_chars, progress=emit,
                               assets=generation_assets, visuals=visuals, content_validator=content_fits,
-                              rejected_dir=work / 'rejected', **english_planner_options)
+                              rejected_dir=work / 'rejected', measured_body=True, **english_planner_options)
             outline = planner.generate_outline(source_chunks, topic=topic, audience=audience,
                                                language=language, slide_count=slide_count,
                                                requirements=requirements, template=metadata, outline_detail=outline_detail,
@@ -737,7 +737,8 @@ def run_workflow(sources, output=None, *, template, landppt_root=None,
             if content_cache.get(str(index)) in (slide_key, content_key) and path.is_file():
                 try:
                     content = validate_template_content(validate_slide_content(_read_json(path), source_ids, expected,
-                        assets=asset_records, english_only=english_only), metadata, english_only=english_only)
+                        assets=asset_records, english_only=english_only, measured_body=True), metadata,
+                        english_only=english_only, measured_body=True)
                     content_fits(content)
                     if content_cache[str(index)] != content_key:
                         content_cache[str(index)] = content_key
@@ -751,7 +752,8 @@ def run_workflow(sources, output=None, *, template, landppt_root=None,
                 try:
                     content = validate_template_content(validate_slide_content(
                         _read_json(legacy_path), source_ids, expected, assets=asset_records,
-                        english_only=english_only), metadata, english_only=english_only)
+                        english_only=english_only, measured_body=True), metadata,
+                        english_only=english_only, measured_body=True)
                     content_fits(content)
                     _write_json(path, content)
                     content_cache[str(index)] = content_key
@@ -763,11 +765,12 @@ def run_workflow(sources, output=None, *, template, landppt_root=None,
                 if planner is None:
                     planner = Planner(LLMClient(configs['slide_generation']), max_source_chars=max_source_chars, progress=emit,
                                       assets=generation_assets, visuals=visuals, content_validator=content_fits,
-                                      rejected_dir=work / 'rejected', **english_planner_options)
+                                      rejected_dir=work / 'rejected', measured_body=True, **english_planner_options)
                 content = planner.generate_slide_content(outline, expected, source_chunks, audience=audience,
                     language=language, template=metadata, requirements=requirements)
                 content = validate_template_content(validate_slide_content(content, source_ids, expected,
-                    assets=asset_records, english_only=english_only), metadata, english_only=english_only)
+                    assets=asset_records, english_only=english_only, measured_body=True), metadata,
+                    english_only=english_only, measured_body=True)
                 content_fits(content)
                 _write_json(path, content)
                 content_cache[str(index)] = content_key
@@ -790,7 +793,8 @@ def run_workflow(sources, output=None, *, template, landppt_root=None,
                 try:
                     item = validate_template_content(validate_slide(_read_json(path), source_ids, expected,
                                                      _notes_minimum(notes_words, expected), assets=asset_records,
-                                                     english_only=english_only), metadata, english_only=english_only)
+                                                     english_only=english_only, measured_body=True), metadata,
+                                                     english_only=english_only, measured_body=True)
                     content_fits(item)
                     if english_only:
                         validate_english_notes(item['notes'], item, notes_words)
@@ -802,14 +806,15 @@ def run_workflow(sources, output=None, *, template, landppt_root=None,
                 if planner is None:
                     planner = Planner(LLMClient(configs['speech_script']), max_source_chars=max_source_chars, progress=emit,
                                       assets=generation_assets, visuals=visuals, content_validator=content_fits,
-                                      **english_planner_options)
+                                      measured_body=True, **english_planner_options)
                 notes = planner.generate_notes(outline, contents[position], source_chunks,
                     audience=audience, language=language, notes_words=notes_words, requirements=requirements,
                     previous_slide=previous_slide, next_slide=next_slide, previous_notes=previous_notes)
                 item = {**contents[position], 'notes': notes}
                 item = validate_template_content(validate_slide(item, source_ids, expected,
                                                  _notes_minimum(notes_words, expected), assets=asset_records,
-                                                 english_only=english_only), metadata, english_only=english_only)
+                                                 english_only=english_only, measured_body=True), metadata,
+                                                 english_only=english_only, measured_body=True)
                 content_fits(item)
                 if english_only:
                     validate_english_notes(item['notes'], item, notes_words)
