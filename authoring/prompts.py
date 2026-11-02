@@ -367,7 +367,7 @@ def outline_prompt(sources: list[dict[str, Any]], *, topic: str, audience: str, 
     today = datetime.now(timezone(timedelta(hours=8))).strftime("%Y-%m-%d")
     if slide_count is None:
         page_instruction = (
-            "总页数按内容自动决定，允许 1–100 页（包含封面和结尾），没有固定目标页数。\n"
+            "总页数按内容自动决定（包含封面和结尾），累计大纲没有固定 100 页上限。\n"
             "用户未明确要求摘要时，按完整细化的讲解规划；先识别独立概念、关键步骤、数据状态、例子、错误和定位方法，再决定页数。\n"
             "资料中的大章节或完整业务流程不等于一页。同一系统的不同操作与验证问题可以逐页展开，保持角色和术语连续。\n"
             "每页只承担一个核心教学任务；普通内容页通常 1–3 个紧密相关的解释点，复杂流程与案例分步讲解；只合并真正重复的表达。\n"
@@ -465,7 +465,7 @@ def learning_units_prompt(sources, *, topic, audience, language, requirements, s
 来源明确编号的步骤各形成一个独立单元，标题保留步号，可按输出语言写 Step 1：{_json(steps)}
 返回 JSON：{{"learning_units":[{{"id":"unit_01","title":"独立任务标题","objective":"听众应理解的一个问题",
 "facts":["来自资料的关键事实及限制"],"source_refs":["实际来源 id"]}}]}}
-id 为唯一英文标识；最多 100 个单元。title 最多 100 字符，objective 最多 200 字符，facts 为 1–4 条、每条最多 200 字符。
+id 为唯一英文标识；本次最多返回 100 个单元，累计台账没有固定 100 个上限。title 最多 100 字符，objective 最多 200 字符，facts 为 1–4 条、每条最多 200 字符。
 不要编造内容、输出大纲、页数、讲稿或思考过程。
 {source_context(sources)}"""
 

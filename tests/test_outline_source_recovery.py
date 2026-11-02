@@ -427,19 +427,21 @@ class OutlineSourceRecoveryTests(unittest.TestCase):
         self.assertEqual(result['learning_units'][:len(self.units)], self.units)
         self.assertEqual([item['index'] for item in result['slides']], list(range(1, len(result['slides']) + 1)))
 
-    def test_source_recovery_cannot_bypass_the_100_independent_unit_page_limit(self):
+    def test_source_recovery_adds_a_101st_independent_unit_and_page(self):
+        from authoring.outline_repair import repair_outline_source_coverage
         self.old_units = [unit(index) for index in range(1, 101)]
         self.units = copy.deepcopy(self.old_units)
         self.first = outline(self.old_units)
         self.pending = outline(self.units)
-        saved = []
-        with patch.object(LLMClient, 'complete', side_effect=AssertionError('不能绕过页数上限')) as complete:
-            with self.assertRaisesRegex(LLMError, '100 页上限'):
-                self.planner.generate_outline(self.sources, slide_count=None, checkpoint=self.checkpoint(),
-                                              checkpoint_ready=saved.append)
-        complete.assert_not_called()
-        self.assertEqual(saved[-1]['next_chunk'], 1)
-        self.assertEqual(saved[-1]['pending_outline'], self.pending)
+        self.sources[-1]['text'] = 'Camera'
+        with patch.object(LLMClient, 'complete', return_value=json.dumps(self.label_response(['Camera']))) as complete:
+            result = repair_outline_source_coverage(self.planner, self.pending,
+                required_refs={'doc:s0001', 'doc:s0003'}, sources=[self.sources[0], self.sources[-1]],
+                template={}, options={'slide_count': None, 'outline_detail': 'detailed'})
+        complete.assert_called_once()
+        self.assertEqual(result['slides'][:100], self.pending['slides'])
+        self.assertEqual(len(result['learning_units']), 101)
+        self.assertEqual(len(result['slides']), 101)
 
 
 if __name__ == '__main__':

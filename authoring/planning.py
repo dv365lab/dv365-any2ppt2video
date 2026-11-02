@@ -107,8 +107,8 @@ def _pack_facts(value, limit=4, chars=200):
 
 
 def validate_learning_units(value, source_ids):
-    if not isinstance(value, list) or not 1 <= len(value) <= 100:
-        raise ValueError('learning_units 必须包含 1–100 个来源支持的独立讲解单元')
+    if not isinstance(value, list) or not value:
+        raise ValueError('learning_units 必须包含至少一个来源支持的独立讲解单元')
     result, ids = [], set()
     for unit in value:
         if not isinstance(unit, dict):
@@ -128,8 +128,8 @@ def validate_outline(data: dict[str, Any], source_ids: set[str], slide_count: in
                      template: dict[str, Any] | None = None, *, require_sources: bool = True) -> dict[str, Any]:
     title = _text(data.get("title"), "title", maximum=150)
     slides = data.get("slides")
-    if not isinstance(slides, list) or not 1 <= len(slides) <= 100:
-        raise ValueError("slides 必须包含 1–100 页")
+    if not isinstance(slides, list) or not slides:
+        raise ValueError("slides 必须包含至少一页")
     if slide_count is not None and len(slides) != slide_count:
         raise ValueError(f"slides 必须恰好包含 {slide_count} 页，当前 {len(slides)} 页")
     learning_units = validate_learning_units(data['learning_units'], source_ids) if 'learning_units' in data else None

@@ -11,6 +11,18 @@ from authoring.llm import LLMConfig, LLMError
 
 
 class ModelSettingsTests(unittest.TestCase):
+    def test_official_openai_endpoint_requires_an_api_model_id(self):
+        with self.assertRaisesRegex(LLMError, '模型 ID'):
+            LLMConfig.from_mapping({'provider': 'openai', 'model': 'GPT-6.1 Terra',
+                                    'base_url': 'https://api.openai.com/v1'}, env={})
+        config = LLMConfig.from_mapping({'provider': 'openai', 'model': 'gpt-6.1-terra',
+                                        'base_url': 'https://api.openai.com/v1'}, env={})
+        self.assertEqual(config.model, 'gpt-6.1-terra')
+        self.assertFalse(config.use_responses_api)
+        gateway = LLMConfig.from_mapping({'provider': 'openai', 'model': 'Gateway Display Name',
+                                         'base_url': 'https://example.invalid/v1'}, env={})
+        self.assertEqual(gateway.model, 'Gateway Display Name')
+
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory(prefix='独立 模型 ')
         self.addCleanup(self.temporary.cleanup)

@@ -5,8 +5,8 @@ import copy
 
 
 def _unit_map(units):
-    if not isinstance(units, list) or not 1 <= len(units) <= 100:
-        raise ValueError('增量大纲需要包含 1–100 个单元的台账')
+    if not isinstance(units, list) or not units:
+        raise ValueError('增量大纲需要包含至少一个单元的台账')
     result = {}
     for unit in units:
         if (not isinstance(unit, dict) or not isinstance(unit.get('id'), str)

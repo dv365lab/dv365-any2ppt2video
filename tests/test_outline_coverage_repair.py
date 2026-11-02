@@ -145,7 +145,7 @@ class OutlineCoverageRepairTests(unittest.TestCase):
                 self.assertEqual(result, candidate)
                 complete.assert_not_called()
 
-    def test_page_limit_rejects_missing_coverage_without_silently_dropping_pages(self):
+    def test_missing_coverage_can_restore_a_101st_page_without_dropping_old_pages(self):
         previous = self.outline([self.page(1), self.page(2)], self.units[:2])
         pages = [self.page(1, title=f'已有有效页 {index}') for index in range(100)]
         for index, page in enumerate(pages):
@@ -153,9 +153,10 @@ class OutlineCoverageRepairTests(unittest.TestCase):
         candidate = self.outline(pages,
                                  self.units[:2])
         before = copy.deepcopy(candidate)
-        with patch.object(LLMClient, 'complete', side_effect=AssertionError('已达上限不应调用模型')) as complete:
-            with self.assertRaisesRegex((ValueError, LLMError), '100'):
-                self.repair(candidate, previous, units=self.units[:2])
+        with patch.object(LLMClient, 'complete', side_effect=AssertionError('已有旧页可恢复')) as complete:
+            result = self.repair(candidate, previous, units=self.units[:2])
+        self.assertEqual(len(result['slides']), 101)
+        self.assertEqual(result['slides'][:100], candidate['slides'])
         self.assertEqual(candidate, before)
         complete.assert_not_called()
 

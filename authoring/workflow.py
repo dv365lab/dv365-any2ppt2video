@@ -17,7 +17,7 @@ import avatar_pip
 import ppt2video
 from process_runtime import console_python
 
-from .llm import LLMClient, LLMConfig, StructuredOutputError, load_landppt_config
+from .llm import LLMClient, LLMConfig, LLMConnectionError, StructuredOutputError, load_landppt_config
 from .planning import Planner, validate_outline, validate_slide, validate_slide_content, validate_template_content, validate_learning_units
 from .prompts import NOTES_PROMPT_VERSION
 from .outline_prompts import OUTLINE_PROMPT_VERSION
@@ -881,7 +881,10 @@ def run_workflow(sources, output=None, *, template, landppt_root=None,
         message = str(error)
         for secret in secrets:
             message = message.replace(secret, '[redacted]')
-        result.update({'status': 'failed', 'error': message})
+        result.update({'status': 'failed', 'error': message, 'error_type': type(error).__name__})
+        if isinstance(error, LLMConnectionError):
+            result['transport_error'] = {'kind': error.kind, 'phase': error.phase,
+                                         'system_error': error.system_error}
         _write_json(work / 'result.json', result)
         emit('当前阶段失败；已完成的大纲、页面和 PPT 已保留，可修正后继续。')
         if message != str(error):

@@ -1087,7 +1087,7 @@ class DesktopApp:
         model_fields = [
             ("model_config", "配置文件", None),
             ("provider", "模型接口", ["openai", "anthropic", "google", "ollama", "azure_openai", "any2video"]),
-            ("model", "模型名称 / Azure 部署名", None),
+            ("model", "模型 ID / Azure 部署名", None),
             ("base_url", "接口地址", None),
             ("api_key", "API Key（修改时填写）", None),
             ("api_key_env", "或 Key 环境变量名", None),
@@ -1110,7 +1110,7 @@ class DesktopApp:
                 button = ttk.Button(body, text="选择…", command=lambda: self.browse(values["model_config"], "json"))
                 button.grid(row=row, column=2)
                 self.material_rows[key].append(button)
-        ttk.Label(body, text="留空密码保留已保存的 Key；也可指定密钥环境变量。推理参数需模型支持。",
+        ttk.Label(body, text="填写 API 模型 ID（如 gpt-6.1-terra），不要填显示名称。密码留空保留原 Key；推理参数需模型支持。",
                   foreground="#4b5563", wraplength=680).grid(row=15, column=0, columnspan=3, sticky="w", pady=(8, 2))
         ttk.Label(body, textvariable=self.material_model_info, foreground="#4b5563", wraplength=680).grid(
             row=16, column=0, columnspan=3, sticky="w", pady=6)

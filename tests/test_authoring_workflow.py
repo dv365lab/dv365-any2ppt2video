@@ -15,6 +15,37 @@ import authoring.workflow as workflow
 
 
 class WorkflowTests(unittest.TestCase):
+    def test_connection_failure_result_keeps_safe_type_stage_and_error_code(self):
+        from authoring.llm import LLMConnectionError
+        failure = LLMConnectionError('连接被重置', kind='connection_reset', system_error=10054,
+                                     phase='read_response')
+        self.planner.return_value.generate_slide_content.side_effect = failure
+        with self.assertRaises(LLMConnectionError):
+            run_workflow([self.source], self.output, **self.options)
+        result = json.loads((self.work / 'result.json').read_text(encoding='utf-8'))
+        self.assertEqual(result['error_type'], 'LLMConnectionError')
+        self.assertEqual(result['transport_error'], {'kind': 'connection_reset',
+                         'phase': 'read_response', 'system_error': 10054})
+
+    def test_long_automatic_outline_generates_all_content_notes_and_reuses_cache(self):
+        def long_outline(sources, **kwargs):
+            draft = self.make_outline(sources, slide_count=102)
+            template_unit = draft['learning_units'][0]
+            draft['learning_units'] = [{**template_unit, 'id': f'unit_{index}'} for index in range(1, 103)]
+            for page, unit in zip(draft['slides'], draft['learning_units']):
+                page['learning_unit_ids'] = [unit['id']]
+            return draft
+        self.planner.return_value.generate_outline.side_effect = long_outline
+        options = {**self.options, 'slide_count': None, 'notes_words': None}
+        result = run_workflow([self.source], self.output, **options)
+        self.assertEqual(result['slide_count'], 102)
+        cache = json.loads((self.work / 'cache.json').read_text(encoding='utf-8'))
+        self.assertEqual(len(cache['contents']), 102)
+        self.assertEqual(len(cache['slides']), 102)
+        run_workflow([self.source], self.output, **options)
+        self.assertEqual(self.planner.return_value.generate_slide_content.call_count, 102)
+        self.assertEqual(self.planner.return_value.generate_notes.call_count, 102)
+
     def test_fitting_mixed_chinese_body_survives_generation_notes_and_cache_resume(self):
         original_content = self.make_content
         def mixed_content(outline, slide, sources, **kwargs):

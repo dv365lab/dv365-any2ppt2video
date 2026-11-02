@@ -130,23 +130,26 @@ class OutlinePageBudgetTests(unittest.TestCase):
         self.assertEqual(request.call_count, 1)
         self.assert_preserved(candidate, result)
 
-    def test_unfit_unique_facts_still_fail_without_dropping_anything(self):
+    def test_unique_facts_are_preserved_when_an_extra_page_is_needed(self):
         candidate = outline([page(1, part, points=[f'精确事实 {part}-{n}' for n in range(8)])
                              for part in range(100)], [unit(1), unit(2)])
         before = copy.deepcopy(candidate)
-        with patch('authoring.outline_repair._request_pages', side_effect=AssertionError('不可请求')) as request:
-            with self.assertRaisesRegex(LLMError, '100'):
-                self.repair(candidate)
+        with patch('authoring.outline_repair._request_pages', side_effect=self.fake_request) as request:
+            result = self.repair(candidate)
+        self.assertEqual(len(result['slides']), 101)
+        self.assert_preserved(candidate, result)
         self.assertEqual(candidate, before)
-        request.assert_not_called()
+        request.assert_called_once()
 
     def test_illustrated_pages_are_not_removed_to_fit_limit(self):
         candidate = outline([page(1, part, visual='architecture') for part in range(100)],
                              [unit(1), unit(2)])
-        with patch('authoring.outline_repair._request_pages', side_effect=AssertionError('不可请求')) as request:
-            with self.assertRaisesRegex(LLMError, '100'):
-                self.repair(candidate)
-        request.assert_not_called()
+        with patch('authoring.outline_repair._request_pages', side_effect=self.fake_request) as request:
+            result = self.repair(candidate)
+        self.assertEqual(len(result['slides']), 101)
+        self.assertEqual(result['slides'][:100], candidate['slides'])
+        self.assert_preserved(candidate, result)
+        request.assert_called_once()
 
     def test_fixed_or_compact_mode_is_not_compacted(self):
         candidate = outline([page(1, part) for part in range(100)], [unit(1), unit(2)])

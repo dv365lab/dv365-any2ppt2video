@@ -71,6 +71,7 @@ def _compact_text_pages(outline, units):
 
 
 def _reserve_pages(planner, result, units, count, draft_ready):
+    # 100 is a soft compaction threshold, never a cumulative document limit.
     if len(result['slides']) + count <= 100:
         return result
     before = len(result['slides'])
@@ -81,9 +82,6 @@ def _reserve_pages(planner, result, units, count, draft_ready):
                          f'为待补内容预留 {count} 张页面')
         if draft_ready:
             draft_ready(copy.deepcopy(result))
-    if len(result['slides']) + count > 100:
-        raise LLMError('详细教学保留全部现有内容并覆盖待补单元仍超过 100 页上限，'
-                       '无法无损整理；请拆分资料或选择简洁概览；已保留原草稿')
     return result
 
 
@@ -111,8 +109,6 @@ def _save_rejected(planner, error, *, stage, prompt_version, candidate=None, res
 
 
 def _insert(outline, pages, unit_id, units):
-    if len(outline['slides']) + len(pages) > 100:
-        raise LLMError('详细教学补页将超过 100 页上限，请拆分资料或选择简洁概览；已保留原草稿')
     order = {unit['id']: index for index, unit in enumerate(units)}
     position = len(outline['slides'])
     for index, page in enumerate(outline['slides']):
@@ -294,7 +290,7 @@ def repair_outline_coverage(planner, candidate, *, previous_outline, learning_un
                         and all(isinstance(ref, str) and ref in units for ref in refs) else learning_units)
             replacements = _request_pages(planner, units=relevant, sources=sources,
                 template=template, options=options, page=page,
-                capacity=min(4, 101 - len(result['slides'])))
+                capacity=4)
             result['slides'][position:position + 1] = replacements
             _renumber(result)
             if draft_ready:
@@ -307,8 +303,6 @@ def repair_outline_coverage(planner, candidate, *, previous_outline, learning_un
         unit_id = unit['id']
         if unit_id in covered:
             continue
-        if len(result['slides']) >= 100:
-            raise LLMError('详细教学补页将超过 100 页上限，请拆分资料或选择简洁概览；已保留原草稿')
         old_pages = [copy.deepcopy(page) for page in (previous_outline or {}).get('slides', [])
                      if page.get('slide_type') == 'content' and page.get('learning_unit_ids') == [unit_id]]
         if old_units.get(unit_id) == unit and old_pages:
@@ -399,7 +393,7 @@ def _request_source_units(planner, source, *, options, capacity, sources=()):
     from .planning import validate_learning_units
     from .outline_pipeline import _phrase
     if capacity < 1:
-        raise LLMError('遗漏来源需要补充讲解单元，但已达到 100 个单元上限；请拆分资料或选择简洁概览')
+        raise LLMError('遗漏来源局部分析的单次新增单元预算必须大于零')
     source_id = source['id']
     # Already-read readings of this page's own figures are verified evidence.
     evidence = [item['text'] for item in sources
@@ -557,7 +551,7 @@ def repair_outline_source_coverage(planner, candidate, *, required_refs, sources
         verbatim = False
         if not units:
             recovered = _request_source_units(planner, source, options=options, sources=sources,
-                                               capacity=100 - len(result['learning_units']))
+                                               capacity=100)
             if recovered['dropped']:
                 planner.progress(f'遗漏来源 {source_id}：{len(recovered["dropped"])} 条模型摘录无法在原文逐字核对，'
                                  '已排除，不作为事实：' + '、'.join(recovered['dropped'][:8]))

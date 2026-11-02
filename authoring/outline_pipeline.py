@@ -392,8 +392,6 @@ def generate_file_outline(planner, sources, *, topic, audience, language, slide_
     source_ids = {s['id'] for s in sources}
     optional_footer_ids = _non_teaching_footer_ids(sources)
     detailed = outline_detail == 'detailed' and slide_count is None
-    if detailed and len(source_steps(sources)) > 100:
-        raise ValueError('资料的独立编号步骤超过 100 页上限，请拆分资料或选择简洁概览')
     seed_units = validate_learning_units(learning_units, source_ids) if detailed and learning_units else None
     first_seen = {}
     for position, chunk in enumerate(chunks):

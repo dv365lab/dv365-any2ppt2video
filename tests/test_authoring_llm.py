@@ -43,6 +43,27 @@ def _structure():
 
 
 class LLMContracts(unittest.TestCase):
+    def test_http_400_preserves_actionable_api_error_details(self):
+        _Endpoint.responses = [(400, {'error': {'type': 'invalid_request_error', 'code': 'model_not_found',
+            'param': 'model', 'message': 'invalid model ID'}})]
+        with self.assertRaises(LLMError) as raised:
+            self.client(retries=0).complete('system', 'prompt')
+        message = str(raised.exception)
+        for text in ('HTTP 400', 'model_not_found', 'model', 'invalid model ID'):
+            self.assertIn(text, message)
+
+    def test_api_error_details_redact_keys_bearer_values_and_urls(self):
+        _Endpoint.responses = [(400, {'error': {'code': 'unsupported_parameter', 'param': 'reasoning_effort',
+            'message': 'Unsupported reasoning_effort. Authorization: Bearer private-test-key; '
+                       'other key sk-proj-0123456789abcdef; details https://example.invalid/?token=private-test-key'}})]
+        with self.assertRaises(LLMError) as raised:
+            self.client(retries=0).complete('system', 'prompt')
+        message = str(raised.exception)
+        self.assertIn('unsupported_parameter', message)
+        self.assertIn('reasoning_effort', message)
+        for secret in ('private-test-key', 'sk-proj-0123456789abcdef', 'https://example.invalid'):
+            self.assertNotIn(secret, message)
+
     def test_comparison_title_limits_are_repaired_with_page_title_in_one_patch(self):
         from authoring.render import validate_page_layout
         from authoring.prompts import visual_prompt_rules
@@ -931,17 +952,18 @@ class PlanningContracts(unittest.TestCase):
         outline = Planner(Client()).generate_outline(self.sources, slide_count=None, audience="初学者")
         self.assertEqual(len(outline["slides"]), 3)
         self.assertIn("自动决定", prompts[2])
-        self.assertIn("1–100", prompts[2])
+        self.assertIn("累计大纲没有固定 100 页上限", prompts[2])
         self.assertNotIn("必须恰好为", prompts[2])
         self.assertNotIn("None", prompts[2])
 
-    def test_fixed_outline_count_stays_strict_and_auto_has_bounds(self):
+    def test_fixed_outline_count_stays_strict_and_auto_accepts_long_documents(self):
         outline = {"title": "复位", "slides": [dict(self.outline_slide)]}
         with self.assertRaisesRegex(ValueError, "恰好"):
             validate_outline(outline, {"doc1:s1"}, 2)
-        too_many = {"title": "复位", "slides": [{**self.outline_slide, "index": i} for i in range(1, 102)]}
+        long_outline = {"title": "复位", "slides": [{**self.outline_slide, "index": i} for i in range(1, 102)]}
+        self.assertEqual(len(validate_outline(long_outline, {"doc1:s1"}, None)['slides']), 101)
         with self.assertRaises(ValueError):
-            validate_outline(too_many, {"doc1:s1"}, None)
+            validate_outline({'title': '复位', 'slides': []}, {'doc1:s1'}, None)
         for invalid in (0, 101, True, "auto", 1.5):
             with self.subTest(slide_count=invalid), self.assertRaises(ValueError):
                 Planner(None).generate_outline(self.sources, slide_count=invalid)

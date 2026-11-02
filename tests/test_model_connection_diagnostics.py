@@ -20,7 +20,7 @@ class ConnectionDiagnosticsTests(unittest.TestCase):
                  (URLError(ssl.SSLEOFError('secret-token')), 'tls_eof', '提前断开'),
                  (URLError(ssl.SSLCertVerificationError('secret-token')), 'tls_cert', '证书校验'),
                  (URLError(ssl.SSLError('secret-token')), 'tls', 'TLS'),
-                 (ConnectionResetError('secret-token'), 'connection', '连接')]
+                 (ConnectionResetError(10054, 'secret-token'), 'connection_reset', '重置')]
         client = LLMClient(LLMConfig(model='test', retries=0))
         for failure, kind, hint in cases:
             with self.subTest(kind=kind), patch('authoring.llm.request.urlopen', side_effect=failure):
@@ -29,6 +29,9 @@ class ConnectionDiagnosticsTests(unittest.TestCase):
                 self.assertEqual(raised.exception.kind, kind)
                 self.assertIn(hint, str(raised.exception))
                 self.assertNotIn('secret-token', str(raised.exception))
+                if kind == 'connection_reset':
+                    self.assertEqual(raised.exception.system_error, 10054)
+                    self.assertEqual(raised.exception.phase, 'connect_or_headers')
 
     def test_handshake_eof_switches_address_but_certificate_failure_does_not(self):
         request = Request('https://example.test/v1/chat/completions', data=b'{}')
@@ -70,6 +73,34 @@ class ConnectionDiagnosticsTests(unittest.TestCase):
             except ssl.SSLEOFError as exc:
                 raise URLError(exc)
         with patch.object(llm.request, 'urlopen', side_effect=open_failed), \
+                patch.object(llm.request, 'getproxies', return_value={}), \
+                patch.object(llm, '_open_alternate_https') as alternate:
+            with self.assertRaises(URLError):
+                llm._open_model_url(request, timeout=10)
+            alternate.assert_not_called()
+
+    def test_windows_connection_reset_during_handshake_uses_alternate_address(self):
+        request = Request('https://example.test/v1/chat/completions', data=b'{}')
+        for wrapped in (False, True):
+            def do_handshake():
+                raise ConnectionResetError(10054, 'secret-token')
+            def open_failed(*args, **kwargs):
+                try:
+                    do_handshake()
+                except ConnectionResetError as exc:
+                    if wrapped:
+                        raise URLError(exc)
+                    raise
+            with self.subTest(wrapped=wrapped), \
+                    patch.object(llm.request, 'urlopen', side_effect=open_failed), \
+                    patch.object(llm.request, 'getproxies', return_value={}), \
+                    patch.object(llm, '_open_alternate_https', return_value='response') as alternate:
+                self.assertEqual(llm._open_model_url(request, timeout=10), 'response')
+                alternate.assert_called_once_with(request, timeout=10)
+
+    def test_reset_after_request_was_sent_does_not_use_handshake_fallback(self):
+        request = Request('https://example.test/v1/chat/completions', data=b'{}')
+        with patch.object(llm.request, 'urlopen', side_effect=URLError(ConnectionResetError(10054, 'reset'))), \
                 patch.object(llm.request, 'getproxies', return_value={}), \
                 patch.object(llm, '_open_alternate_https') as alternate:
             with self.assertRaises(URLError):

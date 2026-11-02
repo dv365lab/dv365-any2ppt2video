@@ -33,9 +33,10 @@ class LLMError(RuntimeError):
 
 class LLMConnectionError(LLMError):
     """A connection/read failure, distinct from schema or authorization errors."""
-    def __init__(self, message, *, kind='unknown'):
+    def __init__(self, message, *, kind='unknown', system_error=None, phase=None):
         super().__init__(message)
         self.kind = kind
+        self.system_error, self.phase = system_error, phase
 
 
 def _connection_failure(exc):
@@ -45,6 +46,8 @@ def _connection_failure(exc):
         return 'timeout', '连接或读取超时'
     if isinstance(reason, socket.gaierror):
         return 'dns', '域名解析失败'
+    if isinstance(reason, ConnectionResetError):
+        return 'connection_reset', '连接被对端重置'
     if isinstance(reason, ssl.SSLEOFError):
         return 'tls_eof', 'TLS 握手或连接被提前断开'
     if isinstance(reason, ssl.SSLCertVerificationError):
@@ -121,7 +124,7 @@ def _open_alternate_https(req, *, timeout):
 def _open_model_url(req, *, timeout, progress=None):
     try:
         return request.urlopen(req, timeout=timeout)
-    except (error.URLError, ssl.SSLEOFError) as exc:
+    except (error.URLError, ssl.SSLEOFError, ConnectionError) as exc:
         reason = exc.reason if isinstance(exc, error.URLError) else exc
         trace = getattr(reason, '__traceback__', None)
         handshake = False
@@ -129,11 +132,11 @@ def _open_model_url(req, *, timeout, progress=None):
             handshake |= trace.tb_frame.f_code.co_name == 'do_handshake'
             trace = trace.tb_next
         url = parse.urlsplit(req.full_url)
-        if (not isinstance(reason, ssl.SSLEOFError) or not handshake or url.scheme != 'https'
+        if (not isinstance(reason, (ssl.SSLEOFError, ConnectionError)) or not handshake or url.scheme != 'https'
                 or not url.hostname or request.getproxies()):
             raise
         if progress:
-            progress('TLS 握手提前中断，正在尝试同一域名的其他地址；继续校验证书和域名')
+            progress('TLS 握手中断或连接被重置，正在尝试同一域名的其他地址；继续校验证书和域名')
         return _open_alternate_https(req, timeout=timeout)
 
 
@@ -188,6 +191,30 @@ def _rate_limit_error(response):
                                  '请检查模型服务账户，已保存的进度可在额度恢复后继续')
     delay = _retry_after_seconds(response.headers.get('Retry-After') if response.headers else None)
     return LLMRateLimitError(retry_after=delay)
+
+
+def _http_error_details(response, api_key):
+    """Keep actionable API diagnostics, excluding headers, secrets and raw bodies."""
+    try:
+        payload = json.loads(response.read(65536))
+        details = payload.get('error', {}) if isinstance(payload, dict) else {}
+    except (ValueError, UnicodeError, OSError, TypeError):
+        return ''
+    if not isinstance(details, dict):
+        return ''
+    def safe(value, limit):
+        if not isinstance(value, str):
+            return ''
+        if api_key:
+            value = value.replace(api_key, '[redacted]')
+        value = re.sub(r'\bsk-[A-Za-z0-9_-]{8,}', '[redacted]', value)
+        value = re.sub(r'(?i)Bearer\s+[^\s;,]+', 'Bearer [redacted]', value)
+        value = re.sub(r'''https?://[^\s<>"']+''', '[URL hidden]', value)
+        return ' '.join(value.split())[:limit]
+    parts = [label + value for field, label, limit in
+             (('message', '接口说明：', 500), ('param', '字段：', 80), ('code', '错误码：', 80))
+             if (value := safe(details.get(field), limit))]
+    return '；' + '；'.join(parts) if parts else ''
 
 
 class LLMStructuredOutputError(LLMError):
@@ -323,7 +350,7 @@ class LLMConfig:
         if values.get("api_key_env") and not values.get("api_key"):
             key = environment.get(key_env, "")
         base = str(value("base_url", bases[provider])).rstrip("/")
-        model = str(value("model", ""))
+        model = str(value("model", "")).strip()
         if provider == "azure_openai":
             # CLI/GUI generic overrides win over inherited Azure-specific fields.
             base = str(values.get("base_url") or values.get("azure_endpoint") or value("endpoint", base)).rstrip("/")
@@ -350,6 +377,9 @@ class LLMConfig:
         url = parse.urlsplit(self.base_url)
         if url.scheme not in {"https", "http"} or not url.hostname or url.username or url.password or url.query or url.fragment:
             raise LLMError("大模型地址必须是 http(s) 地址，密钥请单独填写，不要放在 URL 中")
+        if self.provider == 'openai' and url.hostname == 'api.openai.com' and re.search(r'\s', self.model):
+            raise LLMError('OpenAI 官方接口请填写 API 模型 ID（例如 gpt-6.1-terra），'
+                           '不要填写含空格的显示名称（例如 GPT-6.1 Terra）')
         if not 0 <= self.temperature <= 2 or not 256 <= self.max_tokens <= 200000:
             raise LLMError("temperature 须为 0–2，max_tokens 须为 256–200000")
         if not 1 <= self.timeout <= 3600 or not 0 <= self.retries <= 5 or not 0 <= self.repair_retries <= 3:
@@ -571,9 +601,11 @@ class LLMClient:
                 lowered_retry_reasoning = True
                 self._notify('服务重试临时将推理强度降为 low；保留原模型、完整输入、输出预算和已保存配置')
         for attempt in range(self.config.retries + 1):
+            phase = 'connect_or_headers'
             try:
                 with self._waiting(attempt):
                     with _open_model_url(req, timeout=self.config.timeout, progress=self._notify) as response:
+                        phase = 'read_response'
                         raw = response.read(16 * 1024 * 1024 + 1)
                 if len(raw) > 16 * 1024 * 1024:
                     raise LLMError("大模型响应过大，请减少单次生成量")
@@ -584,6 +616,7 @@ class LLMClient:
                 code = exc.code
                 retry_after = exc.headers.get('Retry-After') if exc.headers else None
                 rate_failure = _rate_limit_error(exc) if code == 429 else None
+                details = _http_error_details(exc, self.config.api_key) if code in {400, 401, 403, 404, 409, 413, 415, 422} else ''
                 exc.close()
                 if isinstance(rate_failure, LLMQuotaError):
                     raise rate_failure from None
@@ -617,16 +650,21 @@ class LLMClient:
                         400: "请检查模型名称、接口模式、token 上限和推理参数", 429: "请求限流或额度不足"}.get(code, "服务暂时不可用")
                 if images and code in {400, 413, 415, 422}:
                     hint = "当前模型或接口可能不支持图片输入，或图片过大；请改用支持视觉的模型"
-                raise LLMError(f"大模型接口返回 HTTP {code}：{hint}") from None
+                raise LLMError(f"大模型接口返回 HTTP {code}：{hint}{details}") from None
             except (error.URLError, TimeoutError, OSError) as exc:
+                kind, detail = _connection_failure(exc)
+                reason = exc.reason if isinstance(exc, error.URLError) else exc
+                system_error = getattr(reason, 'winerror', None) or getattr(reason, 'errno', None)
+                system_error = system_error if isinstance(system_error, int) else None
+                diagnostic = detail + (f'（系统错误码 {system_error}）' if system_error is not None else '')
                 if attempt < self.config.retries:
-                    self._notify(f"模型连接失败或超时，即将进行第 {attempt + 1}/{self.config.retries} 次服务重试")
+                    self._notify(f"模型请求传输失败：{diagnostic}；阶段 {phase}；"
+                                 f"即将进行第 {attempt + 1}/{self.config.retries} 次服务重试")
                     lower_retry_reasoning()
                     time.sleep(min(2 ** attempt, 8))
                     continue
-                kind, detail = _connection_failure(exc)
-                raise LLMConnectionError(f"无法连接大模型接口或请求超时：{detail}；请检查网络、地址和超时配置",
-                                         kind=kind) from None
+                raise LLMConnectionError(f"无法连接大模型接口或请求超时：{diagnostic}；阶段 {phase}；请检查网络、地址和超时配置",
+                                         kind=kind, system_error=system_error, phase=phase) from None
             except (ValueError, UnicodeError):
                 raise LLMError("大模型接口未返回有效 JSON 响应，请检查接口模式和地址") from None
         try:

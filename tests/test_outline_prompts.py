@@ -68,7 +68,7 @@ class OutlinePromptTests(unittest.TestCase):
                 "source_refs": ["doc:s0002"]}
         opts = {**self.options, "slide_count": None, "outline_detail": "detailed", "learning_units": [unit]}
         prompt = initial_prompt(self.sources, structure={}, **opts)
-        self.assertIn("允许 1–100 页", prompt)
+        self.assertIn("累计大纲没有固定 100 页上限", prompt)
         self.assertIn("恰好绑定一个", prompt)
         self.assertIn('"learning_unit_ids"', prompt)
         self.assertIn('"latency"', prompt)
