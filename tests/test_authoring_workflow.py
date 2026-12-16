@@ -418,7 +418,8 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(result['video'], str(video))
         self.assertEqual(self.calls, ['render', 'video'])
         migrated = json.loads((self.work / 'contents' / '001.json').read_text(encoding='utf-8'))
-        self.assertEqual(migrated, {key: value for key, value in confirmed.items() if key != 'notes'})
+        self.assertEqual(migrated, {**{key: value for key, value in confirmed.items() if key != 'notes'},
+                                    'title': '人工已确认的本页标题'})
         self.assertIn('新版独立讲稿', json.loads(first_page.read_text(encoding='utf-8'))['notes'])
         self.assertEqual(json.loads(job_path.read_text(encoding='utf-8'))['fingerprint'], legacy_job['fingerprint'])
         calls = self.planner.return_value.generate_notes.call_count
@@ -527,14 +528,14 @@ class WorkflowTests(unittest.TestCase):
         first_path.write_text(json.dumps(first_slide, ensure_ascii=False), encoding='utf-8')
         run_workflow([self.source], self.output, **options)
         self.assertEqual(self.planner.return_value.generate_notes.call_count, 3)
-        self.assertEqual(self.planner.return_value.generate_notes.call_args.kwargs['previous_notes'], first_slide['notes'])
+        self.assertEqual(self.planner.return_value.generate_notes.call_args.kwargs['previous_notes'], '这是人工调整后的本页面讲稿。')
         second_path = self.work / 'contents' / '002.json'
         second_content = json.loads(second_path.read_text(encoding='utf-8'))
         second_content['title'] = '第二页实际内容已修改'
         second_path.write_text(json.dumps(second_content, ensure_ascii=False), encoding='utf-8')
         run_workflow([self.source], self.output, **options)
         self.assertEqual(self.planner.return_value.generate_notes.call_count, 5)
-        self.assertEqual(self.planner.return_value.generate_notes.call_args_list[-2].kwargs['next_slide']['title'], second_content['title'])
+        self.assertEqual(self.planner.return_value.generate_notes.call_args_list[-2].kwargs['next_slide']['title'], '本页实际内容已修改')
         self.assertEqual(self.planner.return_value.generate_slide_content.call_count, 2)
 
     def test_fixed_and_adaptive_notes_do_not_share_generation_cache(self):
@@ -561,7 +562,7 @@ class WorkflowTests(unittest.TestCase):
         calls = self.planner.return_value.generate_notes.call_args_list
         self.assertEqual(calls[0].kwargs['next_slide']['index'], 2)
         self.assertEqual(calls[1].kwargs['previous_slide']['index'], 1)
-        self.assertEqual(calls[1].kwargs['previous_notes'], '第1页简短讲解。')
+        self.assertEqual(calls[1].kwargs['previous_notes'], '本页简短讲解。')
 
     def test_second_run_uses_cached_model_artifacts_without_calling_service(self):
         run_workflow([self.source], self.output, **self.options)

@@ -40,8 +40,9 @@ class PDFOCRFallback:
         self.client, self.cache_dir = client, Path(cache_dir)
 
     def __call__(self, page, locator):
-        from .figures import page_image, png_bytes
+        from .figures import page_image, png_bytes, slide_canvas_box
         image, _zoom = page_image(page)
+        image = image.crop(slide_canvas_box(image))
         blob = png_bytes(image)
         public_config = getattr(getattr(self.client, 'config', None), 'public_config', None)
         identity = {'prompt': _PROMPT, 'image': hashlib.sha256(blob).hexdigest(),

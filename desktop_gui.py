@@ -14,7 +14,8 @@ import time
 
 from avatar_pip import split_cmd
 from process_runtime import console_python
-from tts_voices import default_voice, fetch_edge_voices, voice_id, voice_label, voice_labels, voice_options
+from tts_voices import (LOCAL_LABEL, LOCAL_VOICE, TTS_BACKENDS, default_voice, fetch_edge_voices,
+                        voice_id, voice_label, voice_labels, voice_options)
 from authoring.sources import SUPPORTED_EXTENSIONS, IMAGE_EXTENSIONS
 
 ROOT = Path(__file__).resolve().parent
@@ -138,6 +139,9 @@ def material_notes_mode(value):
 def material_environment(values, environ=None):
     """Only a newly typed override is sent in the child environment, never argv."""
     child_env = dict(os.environ if environ is None else environ)
+    sox = ROOT / ".tools" / "sox"
+    if values.get("tts") == "local" and (sox / "sox.exe").is_file():
+        child_env["PATH"] = str(sox) + os.pathsep + child_env.get("PATH", "")
     secret = str(values.get("api_key", "")).strip()
     if secret:
         child_env["PPT_LLM_API_KEY"] = secret
@@ -712,7 +716,13 @@ class DesktopApp:
         self._hint(parent, self.voice_status[mode], row + 1, column=1)
         self.voice_backends[mode] = "edge"
         self.fields[mode]["tts"].trace_add("write", lambda *_: self.update_voice_backend(mode))
+        self.fields[mode]["voice"].trace_add("write", lambda *_: self.select_local_voice(mode))
         return widgets
+
+    def select_local_voice(self, mode):
+        fields = self.fields[mode]
+        if fields["tts"].get() == "edge" and fields["voice"].get() in (LOCAL_LABEL, LOCAL_VOICE.name):
+            fields["tts"].set("local")
 
     def _more_section(self, mode, panel, row, caption):
         """Rarely changed settings, collapsed by default and remembered between sessions."""
@@ -811,10 +821,10 @@ class DesktopApp:
         field(speech, "notes_mode", "讲稿处理", "模型生成/完善讲稿", row=0, choices=PPT_NOTES_MODES)
         field(speech, "notes_words", "每页讲稿字数", "auto", row=0, column=2,
               choices=["auto", "180", "300", "500", "800"], editable=True)
-        field(speech, "tts", "配音后端", "edge", row=1, choices=["edge", "openai", "cmd", "azure"])
+        field(speech, "tts", "配音后端", "edge", row=1, choices=TTS_BACKENDS)
         field(speech, "speech_speed", "播放语速", "标准语速（1.0 倍）", row=1, column=2, choices=SPEECH_SPEEDS)
         self._voice_row(mode, speech, 2, "音色（可自定义）")
-        field(speech, "workers", "并发配音数", "1", row=4, choices=["1", "2", "4", "8"])
+        self.convert_workers = field(speech, "workers", "并发配音数", "1", row=4, choices=["1", "2", "4", "8"])
 
         avatar = self.convert_avatar_section = self._section(panel, "数字人（添加对口型数字人时使用）", 2)
         self.convert_avatar_rows = {
@@ -1018,7 +1028,7 @@ class DesktopApp:
         self._hint(io, self.material_hint, row=3)
 
         speech = self._section(panel, "配音", 1)
-        field(speech, "tts", "配音后端", "edge", row=0, choices=["edge", "openai", "cmd", "azure"])
+        field(speech, "tts", "配音后端", "edge", row=0, choices=TTS_BACKENDS)
         field(speech, "speech_speed", "播放语速", "标准语速（1.0 倍）", row=0, column=2, choices=SPEECH_SPEEDS)
         rows["voice"] = self._voice_row(mode, speech, 1, "配音音色（可自定义）")
 
@@ -1238,12 +1248,18 @@ class DesktopApp:
         selected = voice_id(previous, values["voice"].get(), self.edge_voice_catalog)
         options = voice_options(backend, self.edge_voice_catalog)
         if previous != backend:
-            selected = selected if selected in {item["id"] for item in options} else default_voice(backend)
+            if previous == "local" or selected not in {item["id"] for item in options}:
+                selected = default_voice(backend)
         self.voice_backends[mode] = backend
-        self.voice_widgets[mode].configure(values=[item["label"] for item in options], state="normal")
+        self.voice_widgets[mode].configure(values=[item["label"] for item in options],
+                                           state="readonly" if backend == "local" else "normal")
         values["voice"].set(voice_label(backend, selected, self.edge_voice_catalog))
         self.voice_buttons[mode].configure(state="normal" if backend == "edge" and not self.voice_refreshing else "disabled")
+        if mode == "convert":
+            for widget in self.convert_workers:
+                widget.grid_remove() if backend == "local" else widget.grid()
         self.voice_status[mode].set({"edge": "常用中文男女、方言和英语；可刷新在线列表。",
+                                     "local": "使用本机 GPU 按参考音色逐页配音。切回 edge 可选择在线音色。",
                                      "azure": "Azure 预置音色；可填写账号区域支持的自定义 ID。",
                                      "openai": "OpenAI 常用音色；兼容服务可填写自定义 speaker ID。",
                                      "cmd": "填写命令行配音工具需要的音色；留空不传默认 Edge 音色。"}[backend])
@@ -1269,6 +1285,8 @@ class DesktopApp:
         for mode in self.voice_widgets:
             self.update_voice_backend(mode)
         mode = outcome["mode"]
+        if self.fields[mode]["tts"].get() != "edge":
+            return
         if outcome.get("error"):
             self.voice_status[mode].set("刷新失败，保留现有音色。")
             self.append("音色列表刷新失败，已保留预置/现有清单：" + outcome["error"] + "\n")

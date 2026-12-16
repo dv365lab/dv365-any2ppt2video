@@ -276,6 +276,11 @@ def _resolve_tessdata(tessdata: str | None, language: str) -> str | None:
 
 def _ocr_page(page, language: str, tessdata: str | None) -> str:
     try:
+        from .figures import page_image, slide_canvas_box, png_bytes
+        image, _zoom = page_image(page)
+        canvas = slide_canvas_box(image)
+        if canvas != (0, 0, image.width, image.height):
+            return _ocr_image(png_bytes(image.crop(canvas)), language, tessdata)
         textpage = page.get_textpage_ocr(language=language, dpi=200, full=True,
                                        tessdata=_resolve_tessdata(tessdata, language))
         return page.get_text('text', textpage=textpage, sort=True).strip()

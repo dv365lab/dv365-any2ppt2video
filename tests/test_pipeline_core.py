@@ -53,6 +53,23 @@ class PipelineCore(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             p.assign_images(p.read_slides(self.deck), [Path('one.png')], False)
 
+    def test_unavailable_powerpoint_uses_libreoffice(self):
+        args = argparse.Namespace(render='powerpoint', size=(1920, 1080), verbose=False)
+        target = self.base / 'slides'
+        with patch.object(p, 'render_powerpoint', side_effect=p.PowerPointUnavailable('未注册')), \
+             patch.object(p, 'find_soffice', return_value='soffice'), \
+             patch.object(p, 'render_soffice', return_value=[target / 'slide-001.png']) as fallback:
+            images = p.render_deck(self.deck, target, self.base, args)
+        self.assertEqual(images, [target / 'slide-001.png'])
+        fallback.assert_called_once_with(self.deck, target, self.base / 'lo_profile', 1920, False)
+
+    def test_powerpoint_document_errors_propagate(self):
+        args = argparse.Namespace(render='powerpoint', size=(1920, 1080), verbose=False)
+        with patch.object(p, 'render_powerpoint', side_effect=PermissionError('文件无法打开')), \
+             patch.object(p, 'render_soffice') as fallback, self.assertRaises(PermissionError):
+            p.render_deck(self.deck, self.base / 'slides', self.base, args)
+        fallback.assert_not_called()
+
     def test_three_step_sources(self):
         slides = p.read_slides(self.deck)
         p.attach_step_models(self.deck, slides)

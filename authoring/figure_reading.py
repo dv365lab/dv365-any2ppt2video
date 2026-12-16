@@ -38,7 +38,7 @@ def _classify_prompt(record, page_text):
              if len(pages) > 1 else f'第一张图是 PDF 第 {figure["page"]} 页的完整页面。')
     kinds = '|'.join(FIGURE_KINDS)
     return f"""{build}第二张图是程序从该页裁剪出的候选结构图；被刷成背景色的区域是程序移除的正文段落，不算缺失。录屏中的鼠标光标或激光笔红点不是图的内容，忽略。
-1. is_figure：第二张图是否是框图、时序图、数据/字节布局图、流程图、状态机、架构图、表格或统计图等结构图。纯文字段落、标题、照片装饰、图标不是结构图。
+1. is_figure：第二张图是否是框图、时序图、数据/字节布局图、流程图、状态机、架构图、表格或统计图等结构图。纯文字段落、标题、代码段、终端输出窗口、软件工具栏、照片装饰、图标不是结构图。
 2. complete：对照第一张整页图，只看图形本身——框、连线、坐标轴、表格单元、表头、行列标签、图例、标注和说明气泡——是否都在第二张图内。页面标题、项目符号正文段落不属于结构图，它们不在第二张图中是正确的，不能因此判为不完整。确有图形被截断时 complete=false，并用 bbox 给出完整结构图在第一张图中的位置（[x0,y0,x1,y1]，按 0–1000 归一化）。
 3. kind：{kinds} 之一。
 4. page_text：逐字转写第一张整页图中结构图以外的标题和正文（保持原语言与换行，不翻译、不总结，没有则为空字符串）。
@@ -303,14 +303,14 @@ def _recrop(record, reading, output_dir):
     prose never re-enters a figure.
     """
     from PIL import Image
-    from .figures import FigureRegion, crop_figure, detect_figures
+    from .figures import FigureRegion, crop_figure, detect_content_figures
     figure = record['figure']
     with Image.open(figure['page_image']) as page:
         page = page.convert('RGB')
         x0, y0, x1, y1 = reading['bbox']
         suggested = (x0 / 1000 * page.width, y0 / 1000 * page.height, x1 / 1000 * page.width, y1 / 1000 * page.height)
         current = tuple(figure['box'])
-        regions = detect_figures(page, max_figures=12)
+        regions = detect_content_figures(page, figure.get('canvas_box'), max_figures=12)
 
         def overlap(box):
             width = max(0, min(box[2], suggested[2]) - max(box[0], suggested[0]))

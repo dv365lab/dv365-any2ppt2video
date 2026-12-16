@@ -7,7 +7,13 @@ https://developers.openai.com/api/docs/guides/text-to-speech
 from __future__ import annotations
 
 import asyncio
+from pathlib import Path
 import re
+
+
+LOCAL_VOICE = Path(__file__).resolve().with_name('My-AI-Voice.MP3')
+LOCAL_LABEL = f'{LOCAL_VOICE.name} · 本地音色克隆'
+TTS_BACKENDS = ('edge', 'local', 'openai', 'cmd', 'azure')
 
 
 _MICROSOFT = [
@@ -41,12 +47,16 @@ def _option(identifier: str, label: str) -> dict[str, str]:
 
 def default_voice(backend: str) -> str:
     return {'edge': 'zh-CN-YunxiNeural', 'azure': 'zh-CN-XiaoxiaoNeural',
-            'openai': 'alloy', 'cmd': ''}.get(backend, '')
+            'openai': 'alloy', 'cmd': '', 'local': LOCAL_VOICE.name}.get(backend, '')
 
 
 def voice_options(backend: str, edge_catalog=None) -> list[dict[str, str]]:
+    local = {'id': LOCAL_VOICE.name, 'label': LOCAL_LABEL}
+    if backend == 'local':
+        return [local]
     if backend == 'edge':
-        return [dict(item) for item in edge_catalog] if edge_catalog is not None else [_option(*item) for item in _MICROSOFT]
+        online = [dict(item) for item in edge_catalog] if edge_catalog is not None else [_option(*item) for item in _MICROSOFT]
+        return [local, *online] if LOCAL_VOICE.is_file() else online
     if backend == 'azure':
         # Separate defaults/catalogue: Azure availability also depends on region.
         return [_option(identifier, name) for identifier, name in _MICROSOFT if identifier != 'zh-CN-YunxiaNeural']
@@ -61,6 +71,8 @@ def voice_labels(backend: str, edge_catalog=None) -> list[str]:
 
 def voice_id(backend: str, selection: str, edge_catalog=None) -> str:
     selection = str(selection or '').strip()
+    if backend in ('edge', 'local') and selection in (LOCAL_LABEL, str(LOCAL_VOICE)):
+        return LOCAL_VOICE.name
     for item in voice_options(backend, edge_catalog):
         if selection in (item['label'], item['id']):
             return item['id']

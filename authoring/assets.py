@@ -241,6 +241,12 @@ def collect_assets(documents, output_dir, *, max_assets=200, pdf_figures=False):
                         blob = pixmap.tobytes('png')
                     else:
                         blob = pdf.extract_image(xref)['image']
+                    if pdf_figures:
+                        from .figures import slide_canvas_box
+                        with Image.open(io.BytesIO(blob)) as picture:
+                            if slide_canvas_box(picture) != (0, 0, picture.width, picture.height):
+                                warn(document, f'{locator} 的编辑器界面截图未作为独立素材导入，仅采用检测到的结构图。')
+                                continue
                     register(document, blob, _source_refs(document, locator), page.get_text().strip()[:240],
                              locator, f'PDF xref {xref}')
 
@@ -270,6 +276,8 @@ def collect_assets(documents, output_dir, *, max_assets=200, pdf_figures=False):
             extra = {'figure': {'document_id': document.id, 'page': number, 'index': index,
                                 'build_pages': list(build_pages), 'box': list(region.box),
                                 'page_size': [image.width, image.height], 'page_image': str(page_path)}}
+            if region.canvas_box is not None:
+                extra['figure']['canvas_box'] = list(region.canvas_box)
             register(document, png_bytes(crop), refs, page.get_text().strip()[:240], locator,
                      f'PDF 第 {number} 页结构图 {index}', extra)
         return boxes

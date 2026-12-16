@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import sys
 from authoring.model_options import add_model_arguments, model_overrides, parse_notes_words
+from tts_voices import TTS_BACKENDS
 
 ROOT = Path(__file__).resolve().parent
 DEFAULT_TEMPLATE = Path("F:/BaiduSyncdisk/自媒体素材/PPT模板/PPT-Template-XHS-CN-v5.pptx")
@@ -70,7 +71,7 @@ def build_parser():
     parser.add_argument("--video-encoder", choices=("auto", "nvenc", "cpu"),
                         help="视频与数字人共用编码方式，默认自动优先 GPU")
     parser.add_argument("--cpu-threads", type=int, help="视频编码/滤镜的 CPU 线程数，默认 4，范围 1–32")
-    parser.add_argument("--tts", choices=("edge", "openai", "cmd", "azure"))
+    parser.add_argument("--tts", choices=TTS_BACKENDS)
     parser.add_argument("--voice")
     parser.add_argument("--rate")
     parser.add_argument("--speech-speed", type=float, choices=(1.0, 1.1),

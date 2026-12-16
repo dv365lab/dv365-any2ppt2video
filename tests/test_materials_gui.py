@@ -402,6 +402,29 @@ class MaterialsTkTests(unittest.TestCase):
             self.window.withdraw()
             self.window.attributes('-alpha', 1.0)
 
+    def test_local_voice_selected_from_edge_on_both_pages(self):
+        from tts_voices import LOCAL_LABEL, LOCAL_VOICE
+        for mode in ('convert', 'materials'):
+            fields = self.app.fields[mode]
+            old_backend, old_voice = fields['tts'].get(), fields['voice'].get()
+            try:
+                with patch.object(Path, 'is_file', return_value=True):
+                    fields['tts'].set('edge')
+                    self.assertIn(LOCAL_LABEL, self.app.voice_widgets[mode].cget('values'))
+                fields['voice'].set(LOCAL_LABEL)
+                self.assertEqual(fields['tts'].get(), 'local')
+                self.assertTrue(self.app.voice_buttons[mode].instate(['disabled']))
+                values = {key: field.get() for key, field in fields.items()}
+                values['input'] = 'source.md' if mode == 'materials' else 'source.pptx'
+                command = make_command(mode, values)
+                self.assertEqual(command[command.index('--tts') + 1], 'local')
+                self.assertEqual(command[command.index('--voice') + 1], LOCAL_VOICE.name)
+                fields['tts'].set('edge')
+                self.assertIn('YunxiNeural', fields['voice'].get())
+            finally:
+                fields['tts'].set(old_backend)
+                fields['voice'].set(old_voice)
+
     def test_voice_backend_switch_resets_incompatible_edge_voice_and_custom_remains_editable(self):
         from tts_voices import voice_id
         for mode in ('convert', 'materials'):

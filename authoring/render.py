@@ -30,6 +30,7 @@ from .templates import (BUILTIN_TEMPLATES, content_shapes, inspect_template,
 from .text_metrics import TextMeasure, missing_fonts, shape_measure
 from .visuals import caption_height_inches, draw_visual, validate_visual
 from .content_contract import ENGLISH_PROSE_GUARDS
+from .presentation_text import normalize_public_item, normalize_public_text
 
 
 def _normalize(slides, assets=None, *, english_only=False):
@@ -38,6 +39,7 @@ def _normalize(slides, assets=None, *, english_only=False):
     result = []
     section_number = 0
     for index, item in enumerate(slides, 1):
+        item = normalize_public_item(item)
         if not isinstance(item, dict):
             raise ValueError(f"第 {index} 页必须是对象")
         title = str(item.get("title", "")).strip()
@@ -787,7 +789,7 @@ def render_deck(slides, output, *, template=None, master_root=None, build=None, 
         for family, pages in missing.items():
             notify(f"字体未安装：{family}（第 {'、'.join(map(str, pages))} 页使用）。PowerPoint 会用其他字体代替，"
                    "成片字形与宽度可能不同，该字体的文字按估算校验容量")
-        deck.core_properties.title = document_title.strip()
+        deck.core_properties.title = normalize_public_text(document_title.strip())
         deck.save(temporary)
         report = _delivery_check(temporary, notify)
         if build is not None:

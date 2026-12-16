@@ -6,6 +6,7 @@ import re
 from pathlib import Path
 from typing import Any, Callable
 import uuid
+from .presentation_text import normalize_public_item, normalize_public_text
 
 from .llm import LLMClient, LLMError, StructuredOutputError
 from .content_contract import (page_text_limits, normalize_outline_layout, comparison_reflow_rules,
@@ -378,6 +379,7 @@ def validate_template_content(slide: dict[str, Any], template: dict[str, Any] | 
 
 
 def validate_notes(value: Any, minimum: int = 1) -> str:
+    value = normalize_public_text(value)
     notes = _text(value, "notes", minimum=minimum, maximum=15000)
     if re.search(r"\[(?:skip|next|dur\s*=|pause\s*=|avatar\s*=|step\s*=)", notes, re.I):
         raise ValueError("notes 不允许包含流水线控制标记")
@@ -468,7 +470,7 @@ def _normalize_display_citations(data, source_ids):
 
 def validate_slide_content(data: dict[str, Any], source_ids: set[str], expected: dict[str, Any],
                            assets=None, template=None, *, english_only=False, measured_body=False) -> dict[str, Any]:
-    data = fold_stray_columns(data, expected["layout"])
+    data = normalize_public_item(fold_stray_columns(data, expected["layout"]))
     data = _normalize_display_citations(data, source_ids)
     errors, repair_paths = [], set()
     def check(callback, fallback, paths=()):

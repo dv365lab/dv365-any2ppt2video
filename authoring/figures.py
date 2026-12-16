@@ -25,7 +25,7 @@ import io
 
 from PIL import Image, ImageChops, ImageDraw
 
-FIGURE_GEOMETRY_VERSION = 2
+FIGURE_GEOMETRY_VERSION = 3
 _FOREGROUND_THRESHOLD = 28
 _MAX_ANALYSIS_WIDTH = 1600
 
@@ -58,6 +58,7 @@ class FigureRegion:
     box: tuple[int, int, int, int]
     seed_box: tuple[int, int, int, int]
     erase: list[tuple[int, int, int, int]] = field(default_factory=list)
+    canvas_box: tuple[int, int, int, int] | None = None
 
 
 def _union(a, b):
@@ -166,7 +167,7 @@ def _is_seed(component, width, height):
     thin = min(w, h) <= max(2, .008 * max(width, height))
     if thin and max(w, h) >= .05 * width:
         return True  # rules, table borders and connectors
-    if h >= .035 * height and w >= .035 * width and (fill >= .6 or (fill <= .25 and h >= .08 * height and w >= .08 * width)):
+    if h >= .035 * height and w >= .035 * width and (fill >= .8 or (fill <= .25 and h >= .08 * height and w >= .08 * width)):
         return True  # filled cells/boxes and outlined frames
     if h >= .12 * height and w >= .04 * width:
         return True  # tall graphics such as grids or waveforms
@@ -302,10 +303,62 @@ def detect_figures(image, *, max_figures=3):
                 seeds.append(component)
         elif component.width <= .2 * width and component.height <= .1 * height:
             texts.append(component)
+    # A detached terminal/output panel is text evidence, not part of a nearby
+    # structure diagram. Connected dark nodes remain one component with that graph.
+    def output_panel(component):
+        if not (component.box[0] < .4 * width and component.box[1] > .55 * height
+                and component.width >= .12 * width and component.height >= .06 * height
+                and component.area >= .9 * _area(component.box)):
+            return False
+        color = analysed.getpixel((component.box[0] + 3, component.box[1] + 3))
+        return (max(color) < 70 and any(other is not component and other.width >= .3 * width
+                and other.height >= .25 * height for other in seeds))
+    output_panels = [component for component in seeds if output_panel(component)]
+    seeds = [component for component in seeds if component not in output_panels]
     if not seeds:
         return []
     groups = _text_groups(texts)
     _mark_prose(groups, width, height)
+    structure = Image.new('L', (width, height), 0)
+    structure_draw = ImageDraw.Draw(structure)
+    for seed in seeds:
+        for y, x0, x1 in seed.runs:
+            structure_draw.line((x0, y, x1 - 1, y), fill=255)
+    # Preserve text enclosed by an actual table/node, rather than by the huge
+    # bounding rectangle of several boxes connected by an arrow.
+    for space in connected_components(ImageChops.invert(structure)):
+        if space.box[0] == 0 or space.box[1] == 0 or space.box[2] == width or space.box[3] == height:
+            continue
+        for y, x0, x1 in space.runs:
+            structure_draw.line((x0, y, x1 - 1, y), fill=255)
+    def in_structure(group):
+        x0, y0, x1, y1 = group.box
+        cx, cy = (x0 + x1) // 2, (y0 + y1) // 2
+        return any(0 <= y < height and structure.getpixel((cx, y)) for y in
+                   (cy, max(0, y0 - 3), min(height - 1, y1 + 3)))
+    for group in groups:
+        if group.prose or in_structure(group):
+            continue
+        # Short introductory bullet lines above a wide table are still prose.
+        if group.box[2] - group.box[0] >= .1 * width:
+            for marker in texts:
+                if (marker.box[0] < .12 * width and marker.width <= .015 * width
+                        and marker.height <= .025 * height and .5 <= marker.width / marker.height <= 1.8
+                        and 0 <= group.box[0] - marker.box[2] <= 2.2 * (group.box[3] - group.box[1])
+                        and _overlap(group.box[1], group.box[3], marker.box[1], marker.box[3]) >= .5 * marker.height):
+                    group.prose = True
+                    break
+        # Grey monospace code above a detached console panel is page text,
+        # not an annotation belonging to the structure diagram on its right.
+        if output_panels and group.box[2] < min(seed.box[0] for seed in seeds):
+            aligned = any(group.box[0] >= panel.box[0] - .04 * width
+                          and group.box[2] <= panel.box[2] + .2 * width
+                          and group.box[3] <= panel.box[1] for panel in output_panels)
+            samples = [analysed.getpixel(((x0 + x1 - 1) // 2, y))
+                       for component in group.components for y, x0, x1 in component.runs[::3]]
+            if aligned and samples and sum(80 <= min(color) <= 210 and max(color) - min(color) <= 12
+                                           for color in samples) >= .7 * len(samples):
+                group.prose = True
 
     clusters = [{'box': seed.box, 'seeds': [seed]} for seed in seeds]
 
@@ -340,9 +393,12 @@ def detect_figures(image, *, max_figures=3):
             gx0, gy0, gx1, gy1 = group.box
             cx, cy = (gx0 + gx1) / 2, (gy0 + gy1) / 2
             for cluster in clusters:
-                x0, y0, x1, y1 = cluster['box']
-                dx, dy = _gaps(group.box, cluster['box'])
-                inside = _inside(group.box, cluster['box'], .01 * width)
+                seed_box = cluster['seeds'][0].box
+                for seed in cluster['seeds'][1:]:
+                    seed_box = _union(seed_box, seed.box)
+                x0, y0, x1, y1 = seed_box
+                dx, dy = _gaps(group.box, seed_box)
+                inside = _inside(group.box, seed_box, .01 * width)
                 beside = y0 - .02 * height <= cy <= y1 + .02 * height and dx <= .15 * width
                 around = x0 - .02 * width <= cx <= x1 + .02 * width and dy <= .06 * height
                 if inside or beside or around:
@@ -366,7 +422,7 @@ def detect_figures(image, *, max_figures=3):
         pad = max(6, round(.015 * width))
         crop = (max(0, x0 - pad), max(0, y0 - pad), min(width, x1 + pad), min(height, y1 + pad))
         erase = [group.box for group in groups if not group.attached and _intersects(group.box, crop)
-                 and not _inside(group.box, seed_box)]
+                 and not in_structure(group)]
         regions.append(FigureRegion(crop, seed_box, erase))
     regions.sort(key=lambda region: -_area(region.box))
     regions = regions[:max_figures]
@@ -534,6 +590,37 @@ def _footer_candidates(image):
     return candidates
 
 
+def slide_canvas_box(image):
+    """Locate a white slide inside a recorded editor, confirmed by its thumbnail rail."""
+    scale = min(1.0, 800 / image.width)
+    sample = image.convert('RGB').resize((round(image.width * scale), round(image.height * scale)))
+    width, height = sample.size
+    red, green, blue = sample.split()
+    white = ImageChops.darker(ImageChops.darker(red, green), blue).point(lambda v: 255 if v >= 238 else 0)
+    components = connected_components(white)
+    for component in sorted(components, key=lambda c: -_area(c.box)):
+        x0, y0, x1, y1 = component.box
+        w, h = x1 - x0, y1 - y0
+        if not (.45 * width <= w <= .9 * width and .4 * height <= h <= .9 * height
+                and 1.25 <= w / h <= 2.1 and x0 >= .08 * width and y0 >= .04 * height):
+            continue
+        thumbnails = [c for c in components if c.box[2] < x0 - .01 * width
+                      and .03 * width <= c.width <= .16 * width
+                      and .025 * height <= c.height <= .18 * height]
+        if len(thumbnails) < 3:
+            continue
+        # The slide is separated from editor controls by a neutral grey gutter.
+        probes = [(max(0, x0 - 4), round(y0 + h * fraction)) for fraction in (.2, .5, .8)]
+        probes += [(round(x0 + w * fraction), max(0, y0 - 4)) for fraction in (.2, .5, .8)]
+        grey = sum(80 <= min(sample.getpixel(point)) <= 235
+                   and max(sample.getpixel(point)) - min(sample.getpixel(point)) <= 30 for point in probes)
+        if grey < 4:
+            continue
+        return (round(x0 / scale) + 1, round(y0 / scale) + 1,
+                round(x1 / scale) - 1, round(y1 / scale) - 1)
+    return (0, 0, image.width, image.height)
+
+
 def pdf_footer_boxes(pdf):
     """Confirm page furniture from repeated corner positions or a footer-number/logo pair.
 
@@ -541,7 +628,18 @@ def pdf_footer_boxes(pdf):
     is not cut at a fixed margin. Lone, unconfirmed corner annotations stay intact.
     Returned boxes are normalized to the page, independently of render resolution.
     """
-    pages = [_footer_candidates(_thumbnail(page, width=640)) for page in pdf]
+    pages = []
+    for page in pdf:
+        thumbnail = _thumbnail(page, width=640)
+        canvas = slide_canvas_box(thumbnail)
+        candidates = _footer_candidates(thumbnail.crop(canvas))
+        for candidate in candidates:
+            x0, y0, x1, y1 = candidate['box']
+            candidate['page_box'] = ((canvas[0] + x0 * (canvas[2] - canvas[0])) / thumbnail.width,
+                                     (canvas[1] + y0 * (canvas[3] - canvas[1])) / thumbnail.height,
+                                     (canvas[0] + x1 * (canvas[2] - canvas[0])) / thumbnail.width,
+                                     (canvas[1] + y1 * (canvas[3] - canvas[1])) / thumbnail.height)
+        pages.append(candidates)
     result = {}
     for number, candidates in enumerate(pages, 1):
         paired = (any(c['side'] == 'left' and c['kind'] == 'text' and not c['near_figure'] for c in candidates)
@@ -557,7 +655,7 @@ def pdf_footer_boxes(pdf):
             repeated = sum(any(matches(other) for other in page) for page in pages)
             isolated = any(matches(other) and not other['near_figure'] for page in pages for other in page)
             if (paired and not candidate['near_figure']) or (repeated >= max(2, min(3, len(pages))) and isolated):
-                boxes.append(box)
+                boxes.append(candidate['page_box'])
         result[number] = boxes
     return result
 
@@ -621,6 +719,11 @@ def page_figures(page, *, footer_boxes=()):
     """
     image, zoom = page_image(page)
     image, _count = remove_pointer_dots(image)
+    canvas = slide_canvas_box(image)
+    if canvas != (0, 0, image.width, image.height):
+        content = image.crop(canvas)
+        image = Image.new('RGB', image.size, background_color(content) or (255, 255, 255))
+        image.paste(content, canvas[:2])
     background = background_color(image)
     if background is not None and footer_boxes:
         draw = ImageDraw.Draw(image)
@@ -629,5 +732,17 @@ def page_figures(page, *, footer_boxes=()):
             x0, y0, x1, y1 = (round(value * size) for value, size in
                               zip(box, (image.width, image.height, image.width, image.height)))
             draw.rectangle((x0 - pad, y0 - pad, x1 + pad, y1 + pad), fill=background)
-    regions = detect_figures(image)
+    regions = detect_content_figures(image, canvas)
     return image, zoom, [(region, crop_figure(image, region, background)) for region in regions]
+
+
+def detect_content_figures(image, canvas=None, *, max_figures=3):
+    """Measure thresholds against the slide canvas, retaining PDF-page coordinates."""
+    canvas = tuple(canvas or (0, 0, image.width, image.height))
+    if canvas == (0, 0, image.width, image.height):
+        return detect_figures(image, max_figures=max_figures)
+    ox, oy = canvas[:2]
+    def moved(box):
+        return (box[0] + ox, box[1] + oy, box[2] + ox, box[3] + oy)
+    return [FigureRegion(moved(region.box), moved(region.seed_box), [moved(box) for box in region.erase], canvas)
+            for region in detect_figures(image.crop(canvas), max_figures=max_figures)]

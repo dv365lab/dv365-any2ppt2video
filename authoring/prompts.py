@@ -8,6 +8,7 @@ import json
 import re
 from datetime import datetime, timedelta, timezone
 from typing import Any
+from .presentation_text import PUBLIC_COPY_RULE
 
 from .skill_guidance import stage_guidance
 from .content_contract import (page_text_limits, comparison_reflow_rules, image_reflow_rules,
@@ -52,7 +53,7 @@ NOTES_SYSTEM_PROMPT = """你是一位专业的演讲稿作者，为听众撰写�
 
 def generation_system_prompt(*, notes: bool = False) -> str:
     base = NOTES_SYSTEM_PROMPT if notes else SYSTEM_PROMPT
-    return base + "\n\n" + stage_guidance("system")
+    return base + "\n\n" + stage_guidance("system") + '\n\n' + PUBLIC_COPY_RULE
 
 
 def _json(value: Any) -> str:

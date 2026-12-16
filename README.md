@@ -23,7 +23,7 @@ uv venv --python 3.12 .venv
 uv pip install --python .venv\Scripts\python.exe -r requirements.txt
 ```
 
-系统需有 FFmpeg / ffprobe。Windows 推荐已安装的 PowerPoint + `--render powerpoint`；其他系统可用 LibreOffice + PyMuPDF。Tkinter 通常随官方 Python 安装；Linux 可能需要系统 `python3-tk`。主程序无需 GPU，只有实际口型模型需要单独的 GPU 环境。
+系统需有 FFmpeg / ffprobe。Windows 上选择 `powerpoint` 渲染时，程序优先调用桌面版 PowerPoint。若 PowerPoint 自动化组件未注册或 pywin32 无法加载，会自动改用可用的 LibreOffice，也支持放在 `.tools/libreoffice/` 下的项目本地副本。其他系统可用 LibreOffice + PyMuPDF。Tkinter 通常随官方 Python 安装；Linux 可能需要系统 `python3-tk`。主程序无需 GPU，只有实际口型模型需要单独的 GPU 环境。
 
 ## 先设置本项目的大模型
 
@@ -50,6 +50,8 @@ PPT Master 的完整 skill 与资源包也已导入。其信息关系、视觉�
 英文模式配合“图文示意图：自动”还支持 Word/PPT 中由原生方框、连线等组成的结构图：在 Windows 上用对应的 Microsoft Word/PowerPoint 将临时副本完整导出为 PDF，再提取原图。PPT 隐藏页和原始 Notes 会保留；源文件只读。首次转换时对应 Office 应用须未运行，程序不会接管用户已打开的实例。旧 Office 段落型大纲需重新生成，中文流程仍使用原来的读取方式。
 
 “图文示意图”默认自动：根据资料生成可编辑的架构图、流程图、交互顺序图和对比图，也可复用资料中的位图；PDF 中完整的框图、时序图、字节布局图等结构图会被原样裁剪到新 PPT（逐步展开的动画页自动合并，排除来源页脚 Logo、页码和正文残留项目符号，去掉激光笔红点，保留图内文字、数据和连线），由视觉模型读图后配中文讲解要点和详细口播 Notes（详见 [docs/AUTHORING.md](docs/AUTHORING.md) “PDF 结构图”）。选择数字人阶段后，参考素材、位置、宽度比例和形状可直接调整。任务成功会显示中文总结和结果窗口，可打开实际生成的 PPT、视频或讲稿；失败、取消分别提示。
+
+PDF 若包含演示编辑器的工具栏、左侧缩略图或灰色工作区，会先定位幻灯片画布，再仅裁取必要的技术图与标注；页脚 Logo、页码和图外段落不进入截图。生成的页面与备注直接讲解内容，不使用“资料”“原图”“原资料”“原文”或“第xx页”等来源化表述与页码引用。
 
 “总页数”下方的 **讲解细度按钮** 默认“详细教学”，也可选择“简洁概览”。自动详细教学先识别讲解单元，再检查独立页面覆盖，避免把多步骤、案例和定位任务全部压进一页；适用于全部支持的输入材料；文件资料的自动详细教学没有固定 100 页上限，长资料按小批量持续累积页面。指定总页数仍优先，自动页数没有固定 24 页要求。
 
@@ -225,6 +227,7 @@ PPT 入口的 `--stage video|avatar` 默认 `video`。`--output` 始终指定配
 | 后端 | 用法 | 字幕对齐 |
 |---|---|---|
 | `edge` | 默认，无 API key，音色 `zh-CN-YunxiNeural` | 逐词时间戳 |
+| `local` | 使用项目根目录的 `My-AI-Voice.MP3` 和本地 Qwen3-TTS 模型，按讲稿生成新语音 | 按实测分段时长，段内按字数估算 |
 | `openai` | `--tts-url`、`--tts-model`、`--voice`；兼容 `/audio/speech` | 字数比例 |
 | `cmd` | `--tts-cmd @command.txt --tts-ext wav` | 字数比例 |
 | `azure` | 官方 Speech REST，支持 SSML phoneme | 字数比例 |
@@ -232,6 +235,16 @@ PPT 入口的 `--stage video|avatar` 默认 `video`。`--output` 始终指定配
 OpenAI 兼容服务密钥优先通过 `TTS_API_KEY` / `OPENAI_API_KEY` 环境变量传入；Azure 使用 `AZURE_SPEECH_KEY`、`AZURE_SPEECH_REGION`。默认 OpenAI URL 是云端接口；连接本地模型时明确指定本地 URL。GUI 的高级参数可传所有 CLI 参数；不要把密钥写入任务文件。
 
 两个生成页的音色下拉框按当前 TTS 后端分别提供选项：Edge / Azure 有常用中文男女声、方言和英语，OpenAI 使用对应音色名，`cmd` 可填写自定义 ID。切换后端会调整列表；Edge 的“刷新音色”异步获取在线目录，失败时保留已有列表。Azure 可用音色以所用服务区域为准。本项目保存的大模型 Key 不会自动用于 TTS。
+
+**使用自己的音色**　在任一生成页的 `edge` 音色列表顶部选择 **My-AI-Voice.MP3 · 本地音色克隆**，后端会自动切到 `local`。切回 `edge` 即可选择在线音色。命令行可用 `--tts local`。每次任务在本机 NVIDIA GPU 上加载一次模型，逐页配音。更换同名录音会自动使用新的音频缓存。若有与录音匹配的文字稿，可存放在 `.settings/voices/<录音文件的 SHA256 小写值>.txt`，编码为 UTF-8。没有文字稿时直接提取音色。
+
+新机器需要单独安装本地配音依赖。以下示例适用于 Windows、Python 3.12 和支持 CUDA 12.8 的 NVIDIA 驱动。在项目根目录执行以下命令，将 [Qwen3-TTS-12Hz-0.6B-Base](https://huggingface.co/Qwen/Qwen3-TTS-12Hz-0.6B-Base) 下载到项目的 `.tools` 目录。
+
+```powershell
+.venv\Scripts\python.exe -m pip install torch==2.7.1 torchaudio==2.7.1 --index-url https://download.pytorch.org/whl/cu128
+.venv\Scripts\python.exe -m pip install qwen-tts==0.1.1 "numpy<2.3"
+.venv\Scripts\hf.exe download Qwen/Qwen3-TTS-12Hz-0.6B-Base --local-dir .tools/Qwen3-TTS-12Hz-0.6B-Base
+```
 
 两个生成页的 **“播放语速”** 可选 **“标准语速（1.0 倍）”**（默认）和 **“快速播放（1.1 倍）”**。快速模式对配音统一变速并保留音高，支持全部 TTS 后端；字幕、页面分步和数字人使用调整后的音频与时间轴。从资料页编辑备注后继续生成视频会保留选择。命令行两个入口均可传 `--speech-speed 1.1`，改回 `1.0` 恢复标准。显式停顿、首尾留白、无口播页、片头片尾和背景音乐保持原节奏，`[dur=N]` 仍表示本页最低时长。高级 `--rate` 继续控制 TTS 合成语速，播放倍速在该合成结果上生效。
 

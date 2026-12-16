@@ -1,10 +1,34 @@
+import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
 from tts_voices import default_voice, voice_options, voice_labels, voice_id, voice_label, fetch_edge_voices
 
 
 class VoiceCatalogTests(unittest.TestCase):
+    def test_local_voice_survives_online_refresh_and_uses_a_separate_cache(self):
+        import ppt2video as pipeline
+        from tts_voices import LOCAL_LABEL, LOCAL_VOICE
+
+        with tempfile.TemporaryDirectory() as folder:
+            reference = Path(folder) / LOCAL_VOICE.name
+            with patch('tts_voices.LOCAL_VOICE', reference), patch.object(pipeline, 'LOCAL_VOICE', reference):
+                online = [{'id': 'online', 'label': 'online'}]
+                self.assertNotIn(LOCAL_LABEL, voice_labels('edge', online))
+                reference.write_bytes(b'first recording')
+                self.assertEqual(voice_labels('edge', online), [LOCAL_LABEL, 'online'])
+                args = pipeline.pipeline_args(voice=voice_id('edge', LOCAL_LABEL))
+                self.assertEqual(args.tts, 'local')
+                self.assertEqual(pipeline.worker_count(args.tts, 8), 1)
+                first = pipeline.make_backend(args)
+                self.assertIsInstance(first, pipeline.LocalVoiceTTS)
+                reference.write_bytes(b'second recording')
+                self.assertNotEqual(first.signature, pipeline.make_backend(args).signature)
+                reference.unlink()
+                with self.assertRaisesRegex(ValueError, '参考音频'):
+                    pipeline.make_backend(args)
+
     def test_edge_presets_include_chinese_genders_dialects_and_english(self):
         voices = voice_options('edge')
         ids = {item['id'] for item in voices}

@@ -44,6 +44,7 @@ import asyncio
 import copy
 import hashlib
 import html
+import io
 import json
 import math
 import os
@@ -62,6 +63,7 @@ from pathlib import Path
 from typing import Optional
 
 from video_encoding import EncoderChoice, run_video_encode, validate_encoder_options
+from tts_voices import LOCAL_VOICE, TTS_BACKENDS
 from pronunciation import (DEFAULT_PRON_MAP, DEFAULT_RULES_PATH, HEX_LITERAL_RE, ACRONYM_RE,
                            apply_pron, pron_ssml, build_pron_patterns, load_pronunciation_rules)
 
@@ -493,6 +495,7 @@ def find_soffice() -> Optional[str]:
         if p:
             return p
     candidates = [
+        Path(__file__).resolve().parent / ".tools" / "libreoffice" / "program" / "soffice.exe",
         r"C:\Program Files\LibreOffice\program\soffice.exe",
         r"C:\Program Files (x86)\LibreOffice\program\soffice.exe",
         "/Applications/LibreOffice.app/Contents/MacOS/soffice",
@@ -501,7 +504,7 @@ def find_soffice() -> Optional[str]:
     ]
     for c in candidates:
         if Path(c).exists():
-            return c
+            return str(c)
     return None
 
 
@@ -551,19 +554,31 @@ def render_soffice(pptx: Path, img_dir: Path, profile_dir: Path, long_side: int,
     return rasterize_pdf(pdf, img_dir, long_side, verbose)
 
 
+class PowerPointUnavailable(RuntimeError):
+    """PowerPoint 的自动化组件在本机不可用。"""
+
+
 def render_powerpoint(pptx: Path, img_dir: Path, width: int, height: int) -> list[Path]:
     """Windows 专用：调用 PowerPoint 逐页导出 PNG，字体与效果还原度最高。"""
     try:
+        import pywintypes
         import win32com.client  # type: ignore
-    except ImportError:
-        die("--render powerpoint 需要 Windows + PowerPoint + pywin32（pip install pywin32）")
-    img_dir.mkdir(parents=True, exist_ok=True)
-    for old in img_dir.glob("slide-*.png"):
-        old.unlink()
-    app = win32com.client.DispatchEx("PowerPoint.Application")
-    pres = app.Presentations.Open(str(pptx.resolve()), True, False, False)  # ReadOnly, Untitled, WithWindow
+    except ImportError as exc:
+        raise PowerPointUnavailable("当前环境无法加载 pywin32") from exc
+    try:
+        app = win32com.client.DispatchEx("PowerPoint.Application")
+    except pywintypes.com_error as exc:
+        # CO_E_CLASSSTRING / REGDB_E_CLASSNOTREG
+        if exc.hresult not in (-2147221005, -2147221164):
+            raise
+        raise PowerPointUnavailable("本机未注册 PowerPoint 自动化组件") from exc
+    pres = None
     out: list[Path] = []
     try:
+        pres = app.Presentations.Open(str(pptx.resolve()), True, False, False)  # ReadOnly, Untitled, WithWindow
+        img_dir.mkdir(parents=True, exist_ok=True)
+        for old in img_dir.glob("slide-*.png"):
+            old.unlink()
         # Export 的宽高必须遵循 PPT 原始比例，竖屏由合成阶段留白布局。
         ratio = float(pres.PageSetup.SlideWidth) / float(pres.PageSetup.SlideHeight)
         if width / height > ratio:
@@ -575,7 +590,8 @@ def render_powerpoint(pptx: Path, img_dir: Path, width: int, height: int) -> lis
             pres.Slides(i).Export(str(target.resolve()), "PNG", width, height)
             out.append(target)
     finally:
-        pres.Close()
+        if pres is not None:
+            pres.Close()
         if app.Presentations.Count == 0:
             app.Quit()
     return out
@@ -585,7 +601,13 @@ def render_deck(pptx: Path, img_dir: Path, build: Path, args) -> list[Path]:
     """按 --render 选择后端，把一份 PPTX 渲染成 img_dir/slide-NNN.png。"""
     w, h = args.size
     if args.render == "powerpoint":
-        return render_powerpoint(pptx, img_dir, w, h)
+        try:
+            return render_powerpoint(pptx, img_dir, w, h)
+        except PowerPointUnavailable as exc:
+            if not find_soffice():
+                raise RuntimeError(f"{exc}，也未找到 LibreOffice。请安装 LibreOffice，"
+                                   "或安装并修复桌面版 PowerPoint 后重试。") from exc
+            log(f"{exc}，改用 LibreOffice 渲染。")
     return render_soffice(pptx, img_dir, build / "lo_profile", max(w, h), args.verbose)
 
 
@@ -876,8 +898,89 @@ class CommandTTS(TTSBackend):
         return None
 
 
+class LocalVoiceTTS(TTSBackend):
+    """One local Qwen model and one reference prompt per video task."""
+    ext = "wav"
+    model_dir = Path(__file__).resolve().parent / ".tools" / "Qwen3-TTS-12Hz-0.6B-Base"
+
+    def __init__(self, args):
+        super().__init__(args)
+        if not LOCAL_VOICE.is_file():
+            raise ValueError(f"找不到本地音色参考音频：{LOCAL_VOICE}")
+        self.reference = LOCAL_VOICE.read_bytes()
+        digest = hashlib.sha256(self.reference).hexdigest()
+        # A replacement recording must never inherit the previous transcript.
+        transcript = LOCAL_VOICE.parent / ".settings" / "voices" / f"{digest}.txt"
+        self.transcript = transcript.read_text(encoding="utf-8-sig").strip() if transcript.is_file() else ""
+        prompt_hash = hashlib.sha256(self.transcript.encode()).hexdigest()
+        self._signature = f"local|{self.model_dir.name}|{LOCAL_VOICE.name}|{digest[:20]}|{prompt_hash[:20]}"
+        self.model = None
+
+    @property
+    def signature(self):
+        return self._signature
+
+    def _load_model(self):
+        if not all((self.model_dir / name).is_file() for name in
+                   ("model.safetensors", "speech_tokenizer/model.safetensors")):
+            raise RuntimeError(f"本地配音模型缺失，请按 README 安装到 {self.model_dir}")
+        log("正在初始化本地配音，首次加载模型需要一些时间 …")
+        try:
+            import torch
+            import soundfile as sf
+            from qwen_tts import Qwen3TTSModel
+        except ImportError as exc:
+            raise RuntimeError(f"请按 README 安装本地音色依赖：{exc}") from exc
+        if not torch.cuda.is_available():
+            raise RuntimeError("本地音色需要可用的 NVIDIA GPU 和 CUDA 版 PyTorch")
+        samples, sr = sf.read(io.BytesIO(self.reference), dtype="float32", always_2d=True)
+        if len(samples) < sr or not samples.any():
+            raise ValueError(f"请检查 {LOCAL_VOICE.name}，参考音频过短或为静音")
+        log(f"加载本地音色 {LOCAL_VOICE.name}，使用 {torch.cuda.get_device_name(0)} …")
+        model = Qwen3TTSModel.from_pretrained(
+            str(self.model_dir), device_map="cuda:0", local_files_only=True,
+            dtype=torch.bfloat16 if torch.cuda.is_bf16_supported() else torch.float16,
+            attn_implementation="sdpa")
+        self.prompt = model.create_voice_clone_prompt(
+            ref_audio=(samples.mean(axis=1), sr), ref_text=self.transcript or None,
+            x_vector_only_mode=not self.transcript)
+        self.model = model
+
+    def synthesize(self, text: str, out_path: Path) -> list[Word]:
+        if self.model is None:
+            self._load_model()
+        import numpy as np
+        import soundfile as sf
+
+        # Bound generation length independently of the chosen subtitle width.
+        chunks = []
+        for sentence in split_cues(text, 80):
+            if chunks and display_len(chunks[-1]) + display_len(sentence) <= 80:
+                chunks[-1] += " " + sentence
+            else:
+                chunks.append(sentence)
+        if not chunks:
+            raise ValueError("本地配音需要非空讲稿")
+        words, audio = [], []
+        offset = 0
+        for start in range(0, len(chunks), 4):
+            batch = chunks[start:start + 4]
+            log(f"本地配音：正在合成，共 {len(chunks)} 段，已完成 {start} 段")
+            waves, sr = self.model.generate_voice_clone(
+                text=batch, language="Auto", voice_clone_prompt=self.prompt, max_new_tokens=768)
+            for chunk, wave in zip(batch, waves, strict=True):
+                if not len(wave) or not np.isfinite(wave).all() or not wave.any():
+                    raise RuntimeError("本地配音生成了无效音频")
+                words.append(Word(offset / sr, (offset + len(wave)) / sr, chunk))
+                offset += len(wave)
+                audio.append(wave)
+        sf.write(out_path, np.concatenate(audio), sr, subtype="PCM_16")
+        return words
+
+
 def make_backend(args) -> TTSBackend:
-    return {"edge": EdgeTTS, "openai": OpenAICompatTTS, "cmd": CommandTTS, "azure": AzureTTS}[args.tts](args)
+    return {"edge": EdgeTTS, "local": LocalVoiceTTS, "openai": OpenAICompatTTS,
+            "cmd": CommandTTS, "azure": AzureTTS}[args.tts](args)
 
 
 _CACHE_LOCKS = [threading.Lock() for _ in range(64)]
@@ -886,6 +989,8 @@ _CACHE_LOCKS = [threading.Lock() for _ in range(64)]
 def worker_count(backend: str, requested: int) -> int:
     if requested < 1:
         raise ValueError("--tts-workers 必须大于 0")
+    if backend == "local":
+        return 1
     return min(2, requested) if backend == "edge" else requested
 
 
@@ -1557,8 +1662,8 @@ def build_parser() -> argparse.ArgumentParser:
                    help="auto 实测 NVENC 并优先 GPU，失败回退 CPU；nvenc 强制 GPU；cpu 仅 CPU")
     p.add_argument("--cpu-threads", type=int, default=4, help="CPU 编解码/滤镜线程上限，1–32，默认 4")
     # TTS
-    p.add_argument("--tts", choices=["edge", "openai", "cmd", "azure"], default="edge")
-    p.add_argument("--tts-workers", type=int, default=1, help="并行配音页数；edge 最大为 2")
+    p.add_argument("--tts", choices=TTS_BACKENDS, default="edge", help="local 使用项目中的 My-AI-Voice.MP3")
+    p.add_argument("--tts-workers", type=int, default=1, help="并行配音页数；edge 最多 2 页，local 逐页配音")
     p.add_argument("--azure-key", help="Azure Speech 密钥，建议环境变量 AZURE_SPEECH_KEY")
     p.add_argument("--azure-region", help="Azure Speech 区域，缺省读 AZURE_SPEECH_REGION")
     p.add_argument("--azure-endpoint", help="Azure 完整 TTS REST endpoint，可用于主权云")
@@ -1680,8 +1785,14 @@ def pipeline_args(config=None, **overrides):
         raise ValueError("--tts-ext 只能包含字母和数字")
     if any(c in args.sub_font for c in "'[],:;\\"):
         raise ValueError("字幕字体名称含有不支持的滤镜特殊字符")
-    if args.render not in ("soffice", "powerpoint") or args.tts not in ("edge", "azure", "openai", "cmd"):
+    if args.render not in ("soffice", "powerpoint") or args.tts not in TTS_BACKENDS:
         raise ValueError("不支持的 render 或 tts 后端")
+    if args.tts == "edge" and args.voice in (LOCAL_VOICE.name, str(LOCAL_VOICE)):
+        args.tts = "local"
+    if args.tts == "local":
+        if args.voice not in (parser.get_default("voice"), LOCAL_VOICE.name, str(LOCAL_VOICE)):
+            raise ValueError(f"local 配音使用项目中的 {LOCAL_VOICE.name}")
+        args.voice = LOCAL_VOICE.name
     validate_encoder_options(args.video_encoder, crf=args.crf, preset=args.preset, cpu_threads=args.cpu_threads)
     return args
 
@@ -1775,6 +1886,10 @@ def run_pipeline(config=None, **overrides) -> dict:
     if out_mp4.suffix.lower() != ".mp4":
         raise ValueError("输出必须是 .mp4 文件")
     inputs = [pptx]
+    if args.tts == "local" and not args.dry_run:
+        if not LOCAL_VOICE.is_file():
+            raise ValueError(f"找不到本地音色参考音频：{LOCAL_VOICE}")
+        inputs.append(LOCAL_VOICE)
     if not args.no_default_pron:
         inputs.append(DEFAULT_RULES_PATH)
     from authoring.settings import DEFAULT_CONFIG_PATH
@@ -1881,8 +1996,12 @@ def run_pipeline(config=None, **overrides) -> dict:
     log(f"配音并发: {workers}")
     def create_audio(slide):
         return build_slide_audio(slide, backend, args, build, pats)
-    with ThreadPoolExecutor(max_workers=workers) as pool:
-        audio_results = list(pool.map(create_audio, active))
+    if workers == 1:
+        audio_results = [create_audio(slide) for slide in active]
+    else:
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            audio_results = list(pool.map(create_audio, active))
+    del backend
     for s, (wav, dur, cues, step_durs) in zip(active, audio_results):
         steps, ts = [], t0
         for k, (img, d) in enumerate(zip(s.step_images, step_durs)):

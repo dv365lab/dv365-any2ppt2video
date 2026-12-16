@@ -1001,7 +1001,7 @@ class PlanningContracts(unittest.TestCase):
         self.assertEqual(len(result), 2)
         self.assertIn("实际内容2", prompts[2])
         self.assertIn("实际内容1", prompts[3])
-        self.assertIn("第一页的简短讲解。", prompts[3])
+        self.assertIn("本页的简短讲解。", prompts[3])
 
     def test_fixed_notes_use_validated_pages_and_sequential_speech_calls(self):
         calls = []
