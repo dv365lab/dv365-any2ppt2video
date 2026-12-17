@@ -59,6 +59,7 @@ import threading
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
+from itertools import islice
 from pathlib import Path
 from typing import Optional
 
@@ -944,14 +945,26 @@ class LocalVoiceTTS(TTSBackend):
         self.prompt = model.create_voice_clone_prompt(
             ref_audio=(samples.mean(axis=1), sr), ref_text=self.transcript or None,
             x_vector_only_mode=not self.transcript)
+        from local_tts_cuda import PredictorGraph, batch_capacity
+        free, _ = torch.cuda.mem_get_info(0)
+        self.batch_size = batch_capacity(free)
+        self.graph = PredictorGraph(self.batch_size, log)
+        log(f"本地配音：可用显存 {free / 2**30:.1f} GiB，每批最多 {self.batch_size} 段")
         self.model = model
 
-    def synthesize(self, text: str, out_path: Path) -> list[Word]:
+    def release(self):
+        """Return the model and PyTorch's reserved blocks before NVENC or MuseTalk runs."""
         if self.model is None:
-            self._load_model()
-        import numpy as np
-        import soundfile as sf
+            return
+        import gc
+        import torch
 
+        self.graph = self.prompt = self.model = None
+        gc.collect()
+        torch.cuda.empty_cache()
+
+    @staticmethod
+    def _chunks(text):
         # Bound generation length independently of the chosen subtitle width.
         chunks = []
         for sentence in split_cues(text, 80):
@@ -961,21 +974,101 @@ class LocalVoiceTTS(TTSBackend):
                 chunks.append(sentence)
         if not chunks:
             raise ValueError("本地配音需要非空讲稿")
-        words, audio = [], []
-        offset = 0
-        for start in range(0, len(chunks), 4):
-            batch = chunks[start:start + 4]
-            log(f"本地配音：正在合成，共 {len(chunks)} 段，已完成 {start} 段")
-            waves, sr = self.model.generate_voice_clone(
-                text=batch, language="Auto", voice_clone_prompt=self.prompt, max_new_tokens=768)
-            for chunk, wave in zip(batch, waves, strict=True):
+        return chunks
+
+    def _try_generate(self, batch):
+        import torch
+
+        try:
+            with torch.inference_mode(), self.graph.accelerate(self.model):
+                return self.model.generate_voice_clone(
+                    text=batch, language="Auto", voice_clone_prompt=self.prompt, max_new_tokens=768)
+        except torch.cuda.OutOfMemoryError:
+            if len(batch) == 1:
+                raise
+            self.batch_size = len(batch) // 2
+            log(f"显存不足，缩小到每批 {self.batch_size} 段重试")
+        # Release the exception traceback and its tensors before clearing unused blocks.
+        torch.cuda.empty_cache()
+        return None
+
+    def _synthesize_many(self, requests):
+        """Batch adjacent chunks across pages, yielding each complete cache entry in order."""
+        def pending():
+            for page, text in requests:
+                chunks = self._chunks(text)
+                for i, chunk in enumerate(chunks):
+                    yield page, text, chunk, i == len(chunks) - 1
+
+        remaining = pending()
+        batch = list(islice(remaining, 1))
+        if not batch:  # Fully cached tasks require neither CUDA nor the local model.
+            return
+        if self.model is None:
+            self._load_model()
+        import numpy as np
+
+        parts = []
+        while True:
+            batch.extend(islice(remaining, max(0, self.batch_size - len(batch))))
+            if not batch:
+                return
+            current = batch[:self.batch_size]
+            pages = f"{current[0][0]}–{current[-1][0]}" if current[0][0] != current[-1][0] else current[0][0]
+            log(f"本地配音：第 {pages} 页，并行合成 {len(current)} 段")
+            generated = self._try_generate([chunk for _, _, chunk, _ in current])
+            if generated is None:
+                continue
+            waves, sr = generated
+            for (page, text, chunk, last), wave in zip(current, waves, strict=True):
                 if not len(wave) or not np.isfinite(wave).all() or not wave.any():
-                    raise RuntimeError("本地配音生成了无效音频")
-                words.append(Word(offset / sr, (offset + len(wave)) / sr, chunk))
-                offset += len(wave)
-                audio.append(wave)
-        sf.write(out_path, np.concatenate(audio), sr, subtype="PCM_16")
+                    raise RuntimeError(f"第 {page} 页本地配音生成了无效音频")
+                parts.append((chunk, wave))
+                if last:
+                    yield text, parts, sr
+                    parts = []
+            del batch[:len(current)]
+
+    @staticmethod
+    def _write_audio(out_path, parts, sr):
+        import numpy as np
+        import soundfile as sf
+
+        words, offset = [], 0
+        for chunk, wave in parts:
+            words.append(Word(offset / sr, (offset + len(wave)) / sr, chunk))
+            offset += len(wave)
+        sf.write(out_path, np.concatenate([wave for _, wave in parts]), sr, subtype="PCM_16")
         return words
+
+    def synthesize(self, text: str, out_path: Path) -> list[Word]:
+        _, parts, sr = next(self._synthesize_many([(1, text)]))
+        return self._write_audio(out_path, parts, sr)
+
+    def prepare(self, slides, pats, cache_dir, force):
+        """Look ahead one GPU batch at a time. Publish completed segments immediately."""
+        ready = {}
+        seen = set()
+
+        def missing():
+            for slide in slides:
+                for seg in slide.segments:
+                    if seg.kind != "text":
+                        continue
+                    text = apply_pron(seg.text, pats())
+                    if text in seen:
+                        continue
+                    seen.add(text)
+                    hit = tts_cached(self, text, cache_dir, force, lookup_only=True)
+                    if hit is None:
+                        yield slide.index, text
+                    else:
+                        ready[text] = hit
+
+        for text, parts, sr in self._synthesize_many(missing()):
+            ready[text] = tts_cached(self, text, cache_dir, force,
+                                     writer=lambda path: self._write_audio(path, parts, sr))
+        return ready
 
 
 def make_backend(args) -> TTSBackend:
@@ -994,7 +1087,7 @@ def worker_count(backend: str, requested: int) -> int:
     return min(2, requested) if backend == "edge" else requested
 
 
-def tts_cached(backend: TTSBackend, text: str, cache_dir: Path, force: bool):
+def tts_cached(backend: TTSBackend, text: str, cache_dir: Path, force: bool, *, lookup_only=False, writer=None):
     key = hashlib.sha1(f"{backend.signature}|{text}".encode("utf-8")).hexdigest()[:20]
     audio = cache_dir / f"{key}.{backend.ext}"
     meta = cache_dir / f"{key}.json"
@@ -1008,10 +1101,12 @@ def tts_cached(backend: TTSBackend, text: str, cache_dir: Path, force: bool):
                     return audio, words, True
             except (ValueError, KeyError, TypeError):
                 pass
+        if lookup_only:
+            return None
         temp = cache_dir / f"{key}.{uuid.uuid4().hex}.{backend.ext}"
         temp_meta = temp.with_suffix(".json")
         try:
-            words = backend.synthesize(text, temp)
+            words = writer(temp) if writer is not None else backend.synthesize(text, temp)
             if not temp.exists() or not temp.stat().st_size:
                 raise RuntimeError("TTS 返回的音频为空")
             temp_meta.write_text(json.dumps({"text": text, "words": [w.__dict__ for w in words] if words is not None else None}, ensure_ascii=False), encoding="utf-8")
@@ -1212,7 +1307,7 @@ def plan_steps(segments: list, seg_durs: dict, lead_in: float, lead_out: float,
     return parts, step_durs, lead_out_eff
 
 
-def build_slide_audio(slide: SlideScript, backend: TTSBackend, args, build: Path, pats: list):
+def build_slide_audio(slide: SlideScript, backend: TTSBackend, args, build: Path, pats: list, prepared=None):
     """返回 (wav_path, duration, cues, step_durs)；cues 的时间相对本页起点，step_durs 长度 == slide.steps。"""
     audio_dir = build / "audio"
     cache_dir = build / "tts_cache"
@@ -1253,7 +1348,11 @@ def build_slide_audio(slide: SlideScript, backend: TTSBackend, args, build: Path
         spoken_text = apply_pron(seg.text, active_patterns)
         tts_text = pron_ssml(seg.text, active_patterns) if isinstance(backend, AzureTTS) else spoken_text
         try:
-            audio, words, cached = tts_cached(backend, tts_text, cache_dir, args.force)
+            # A pronunciation change after batching must still use the new spoken text.
+            if prepared is not None and tts_text in prepared:
+                audio, words, cached = prepared[tts_text]
+            else:
+                audio, words, cached = tts_cached(backend, tts_text, cache_dir, args.force)
         except Exception as e:
             raise RuntimeError(f"第 {slide.index} 页 TTS 失败: {e}") from e
         p = audio_dir / f"slide_{slide.index:03d}_{si:02d}.wav"
@@ -1663,7 +1762,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--cpu-threads", type=int, default=4, help="CPU 编解码/滤镜线程上限，1–32，默认 4")
     # TTS
     p.add_argument("--tts", choices=TTS_BACKENDS, default="edge", help="local 使用项目中的 My-AI-Voice.MP3")
-    p.add_argument("--tts-workers", type=int, default=1, help="并行配音页数；edge 最多 2 页，local 逐页配音")
+    p.add_argument("--tts-workers", type=int, default=1, help="并行配音页数；edge 最多 2 页，local 自动跨页合批")
     p.add_argument("--azure-key", help="Azure Speech 密钥，建议环境变量 AZURE_SPEECH_KEY")
     p.add_argument("--azure-region", help="Azure Speech 区域，缺省读 AZURE_SPEECH_REGION")
     p.add_argument("--azure-endpoint", help="Azure 完整 TTS REST endpoint，可用于主权云")
@@ -1993,15 +2092,26 @@ def run_pipeline(config=None, **overrides) -> dict:
     all_cues: list[list] = []
     t0 = 0.0
     workers = worker_count(args.tts, args.tts_workers)
-    log(f"配音并发: {workers}")
+    if args.tts == "local":
+        log("本地配音：复用已有缓存，按可用显存跨页合批")
+    else:
+        log(f"配音并发: {workers}")
+    audio_start = time.perf_counter()
     def create_audio(slide):
         return build_slide_audio(slide, backend, args, build, pats)
-    if workers == 1:
+    if isinstance(backend, LocalVoiceTTS):
+        try:
+            prepared = backend.prepare(active, pats, build / "tts_cache", args.force)
+            audio_results = [build_slide_audio(slide, backend, args, build, pats, prepared) for slide in active]
+        finally:
+            backend.release()
+    elif workers == 1:
         audio_results = [create_audio(slide) for slide in active]
     else:
         with ThreadPoolExecutor(max_workers=workers) as pool:
             audio_results = list(pool.map(create_audio, active))
     del backend
+    log(f"配音和音频处理完成，共 {len(active)} 页，用时 {time.perf_counter() - audio_start:.1f} 秒")
     for s, (wav, dur, cues, step_durs) in zip(active, audio_results):
         steps, ts = [], t0
         for k, (img, d) in enumerate(zip(s.step_images, step_durs)):

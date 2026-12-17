@@ -1259,7 +1259,7 @@ class DesktopApp:
             for widget in self.convert_workers:
                 widget.grid_remove() if backend == "local" else widget.grid()
         self.voice_status[mode].set({"edge": "常用中文男女、方言和英语；可刷新在线列表。",
-                                     "local": "使用本机 GPU 按参考音色逐页配音。切回 edge 可选择在线音色。",
+                                     "local": "本机 GPU 按可用显存自动并行合成讲稿片段。切回 edge 可选择在线音色。",
                                      "azure": "Azure 预置音色；可填写账号区域支持的自定义 ID。",
                                      "openai": "OpenAI 常用音色；兼容服务可填写自定义 speaker ID。",
                                      "cmd": "填写命令行配音工具需要的音色；留空不传默认 Edge 音色。"}[backend])
