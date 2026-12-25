@@ -56,10 +56,11 @@ class AvatarEndToEndTests(unittest.TestCase):
     def timeline(self, entries):
         (self.build / "timeline.json").write_text(json.dumps(entries), encoding="utf-8")
 
-    def render(self, *extra, expected_code=0):
+    def render(self, *extra, expected_code=0, margin="0.03125"):
         out = self.folder / "result.mp4"
         result = command([sys.executable, ROOT / "avatar_pip.py", self.main, "--build", self.build,
-                          "--ref", self.ref, "--size", "80", "--margin", "0.03125", "--border", "0",
+                          "--ref", self.ref, "--size", "80", "--border", "0",
+                          *(["--margin", margin] if margin is not None else []),
                           "--preset", "ultrafast", "--crf", "10", "-o", out, *extra])
         text = result.stdout.decode(errors="replace") + result.stderr.decode(errors="replace")
         self.assertEqual(result.returncode, expected_code, text)
@@ -97,12 +98,36 @@ class AvatarEndToEndTests(unittest.TestCase):
                 self.assert_color(switched, (270, 130), 2)
                 self.assertAlmostEqual(avatar.probe_duration(out), 2, delta=0.05)
 
+    def test_top_right_touches_edges_and_per_slide_preset_keeps_its_own_margin(self):
+        self.make_main(1.2)
+        self.timeline([{"slide": 1, "start": 0, "duration": 0.4},
+                       {"slide": 2, "start": 0.4, "duration": 0.4, "avatar": "tl"},
+                       {"slide": 3, "start": 0.8, "duration": 0.4, "avatar": "tr"}])
+        out, _ = self.render("--shape", "rect", "--pos", "tr", margin=None)
+        for i in (4, 24):
+            frame = self.frame(out, i)
+            self.assert_color(frame, (319, 0), 0)
+            self.assert_color(frame, (234, 40), 2)
+        other = self.frame(out, 14)
+        self.assert_color(other, (2, 2), 2)
+        self.assert_color(other, (14, 14), 0)
+
     def test_short_audio_does_not_truncate_video(self):
         self.make_main(short_audio=True)
         self.timeline([{"slide": 1, "start": 0, "duration": 2}])
         out, _ = self.render()
         self.assertAlmostEqual(avatar.probe_duration(out), 2, delta=0.05)
         self.assert_color(self.frame(out, 49), (270, 130), 0)
+
+    def test_dragged_position_and_resized_window_match_rendered_pixels(self):
+        self.make_main(0.8)
+        self.timeline([{"slide": 1, "start": 0, "duration": 0.8}])
+        out, _ = self.render("--size", "0.125", "--pos", "25,75", "--shape", "rect")
+        frame = self.frame(out, 4)
+        # The 40 px square starts at (75, 100) inside the 10 px margins.
+        self.assert_color(frame, (95, 120), 0)
+        for point in ((68, 120), (122, 120), (95, 92), (95, 148), (275, 140)):
+            self.assert_color(frame, point, 2)
 
     def test_track_frame_rounding_does_not_accumulate(self):
         self.make_main(0.88)
@@ -156,9 +181,11 @@ class AvatarEndToEndTests(unittest.TestCase):
 
     def test_all_off_copies_video_and_rejects_input_overwrite(self):
         self.make_main(0.8)
-        self.timeline([{"slide": 1, "start": 0, "duration": 0.8, "avatar": "off"}])
+        # Rounding the audio duration to a video frame adds a gap, not another page.
+        self.timeline([{"slide": 1, "start": 0, "duration": 0.7998, "avatar": "off"}])
         original = self.main.read_bytes()
-        out, _ = self.render()
+        out, log = self.render()
+        self.assertIn("1 页，关闭小窗 1 页", log)
         self.assertEqual(out.read_bytes(), original)
         self.render("-o", str(self.main), expected_code=1)
         self.assertEqual(self.main.read_bytes(), original)

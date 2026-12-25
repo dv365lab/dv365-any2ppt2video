@@ -5,7 +5,6 @@ import argparse
 import hashlib
 import json
 import os
-import math
 from pathlib import Path
 import re
 import subprocess
@@ -413,10 +412,11 @@ def run_workflow(sources, output=None, *, template, landppt_root=None,
         frame_width, frame_height = ppt2video.pipeline_args(video).size
         window_width, window_height = avatar_pip.parse_size(str(avatar.get('size', '0.22')),
             frame_width, frame_height, avatar.get('shape', 'circle'))
-        margin_ratio = float(avatar.get('margin', .03))
-        if not math.isfinite(margin_ratio) or not 0 <= margin_ratio < .5:
-            raise ValueError('数字人边距必须在 0（含）到 0.5（不含）之间')
-        margin = round(margin_ratio * frame_width)
+        margin = avatar_pip.default_margin(avatar.get('pos', 'br'), frame_width)
+        if 'margin' in avatar:
+            if not 0 <= avatar['margin'] < .5:
+                raise ValueError('数字人边距必须在 0（含）到 0.5（不含）之间')
+            margin = round(avatar['margin'] * frame_width)
         if window_width + 2 * margin > frame_width or window_height + 2 * margin > frame_height:
             raise ValueError('数字人小窗尺寸加边距超出画面，请减小宽度比例或边距')
     protected_outputs = protected + ([input_outline] if input_outline else [])

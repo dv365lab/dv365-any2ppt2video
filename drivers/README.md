@@ -16,6 +16,8 @@ powershell -ExecutionPolicy Bypass -File gpu_verify/verify_musetalk_win.ps1
 
 单张参考照片会在临时目录转换为无损 FFV1 单帧视频，并向右/下各最多补 1 像素至偶数尺寸。
 这避免上游 yuv420p 编码拒绝奇数尺寸，以及图片分支清理时 `save_dir_full` 未定义的问题；原照片不改动。
+如果 MuseTalk 在原图上漏检人脸，会按长边 640、384、256 像素依次尝试比原图小的尺寸。
+检测成功后，人脸框会映射回原图，口型仍按原始分辨率生成。若始终检测不到人脸，请改用脸部清晰且无遮挡的正面素材。
 输出会先经 ffprobe 校验，损坏的临时 MP4 不会发布为成品。
 
 兼容启动器仅对官方 `models/dwpose/dw-ll_ucoco_384.pth` 以及旧 tar 格式的

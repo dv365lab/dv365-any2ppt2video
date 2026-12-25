@@ -12,7 +12,7 @@ import threading
 import tempfile
 import time
 
-from avatar_pip import split_cmd
+from avatar_pip import parse_position, split_cmd
 from process_runtime import console_python
 from tts_voices import (LOCAL_LABEL, LOCAL_VOICE, TTS_BACKENDS, default_voice, fetch_edge_voices,
                         voice_id, voice_label, voice_labels, voice_options)
@@ -29,12 +29,18 @@ ENGLISH_PPT_STAGE = "生成可编辑的PPT和详细备注（全英文）"
 MATERIAL_STAGES = {"仅生成大纲（可编辑）": "outline", "生成 PPT 和详细备注（可编辑）": "ppt",
                    ENGLISH_PPT_STAGE: "ppt",
                    "生成 PPT 和配音视频": "video", "生成视频并添加对口型数字人": "avatar"}
-CONVERT_STAGES = {"生成 PPT 和配音视频": "video", "生成 PPT 和配音视频并添加对口型数字人": "avatar"}
+CONVERT_VIDEO = "生成 PPT 和配音视频"
+CONVERT_AVATAR = "生成 PPT 和配音视频并添加对口型数字人"
+CONVERT_STAGES = {CONVERT_VIDEO: "video", CONVERT_AVATAR: "avatar"}
 PPT_NOTES_MODES = {"模型生成/完善讲稿": "enhance", "仅补缺失讲稿": "missing", "保留原 Notes": "keep"}
 MATERIAL_PAGE_MODES = {"指定页数": "fixed", "按内容自动决定": "auto"}
 MATERIAL_NOTES_MODES = {"指定字数": "fixed", "按页内容自适应": "auto"}
 MATERIAL_OUTLINE_DETAILS = {"详细教学": "detailed", "简洁概览": "compact"}
-MATERIAL_AVATAR_POSITIONS = {"右下角": "br", "左下角": "bl", "右上角": "tr", "左上角": "tl"}
+MATERIAL_AVATAR_POSITIONS = {
+    "左上角": "tl", "顶部居中": "tc", "右上角": "tr",
+    "左侧居中": "ml", "正中央": "mc", "右侧居中": "mr",
+    "左下角": "bl", "底部居中": "bc", "右下角": "br",
+}
 MATERIAL_AVATAR_SHAPES = {"圆形": "circle", "圆角矩形": "rounded", "矩形": "rect"}
 MATERIAL_VISUALS = {"自动生成": "auto", "关闭": "off"}
 VIDEO_ENCODERS = {"自动（优先 GPU）": "auto", "NVIDIA GPU": "nvenc", "CPU": "cpu"}
@@ -94,6 +100,19 @@ def convert_stage(value):
     if stage not in CONVERT_STAGES.values():
         raise ValueError("请选择有效的 PPT 出片阶段")
     return stage
+
+
+def avatar_position(value):
+    return parse_position(MATERIAL_AVATAR_POSITIONS.get(value, value))
+
+
+def position_label(value):
+    pos = avatar_position(value)
+    for label, code in MATERIAL_AVATAR_POSITIONS.items():
+        if pos == code:
+            return label
+    x, y = pos.split(",")
+    return f"{x}%, {y}%"
 
 
 def append_speech_speed_argument(command, values):
@@ -216,7 +235,9 @@ def result_artifacts(result):
     """List verified output files from the actual completed result, not guessed names."""
     artifacts, seen = [], set()
     merged = {**dict(result.get("video_result") or {}), **result}
-    for key, label in (("pptx", "PPT"), ("video", "配音视频"), ("avatar", "数字人视频"),
+    video_label = "配音视频（无数字人）" if merged.get("avatar") else "配音视频"
+    for key, label in (("avatar", "数字人成片（对口型）" if merged.get("stage") == "avatar" and merged.get("video") else "数字人视频"),
+                       ("pptx", "PPT"), ("video", video_label),
                        ("outline", "PPT 大纲"), ("notes_review", "讲稿校对表"),
                        ("review", "讲稿校对表"), ("srt", "字幕")):
         value = merged.get(key)
@@ -336,13 +357,7 @@ def make_material_command(values, advanced=""):
         if not ref:
             raise ValueError("生成对口型数字人视频时，请选择人物参考照片或视频")
         command += ["--avatar-ref", ref, "--avatar-driver", "musetalk"]
-        for key, choices in (("avatar_pos", MATERIAL_AVATAR_POSITIONS), ("avatar_shape", MATERIAL_AVATAR_SHAPES)):
-            value = str(values.get(key, "")).strip()
-            if value:
-                value = choices.get(value, value)
-                if value not in choices.values():
-                    raise ValueError("请选择有效的数字人位置与形状")
-                command += ["--" + key.replace("_", "-"), value]
+        append_avatar_placement(command, values)
         if str(values.get("avatar_size", "")).strip():
             command += ["--avatar-size", str(values["avatar_size"]).strip()]
     append_encoding_arguments(command, values)
@@ -356,6 +371,17 @@ def make_material_command(values, advanced=""):
     command.extend(extra)
     append_model_arguments(command, values)
     return command
+
+
+def append_avatar_placement(command, values):
+    if values.get("avatar_pos"):
+        command += ["--avatar-pos", avatar_position(values["avatar_pos"].strip())]
+    shape = str(values.get("avatar_shape", "")).strip()
+    if shape:
+        shape = MATERIAL_AVATAR_SHAPES.get(shape, shape)
+        if shape not in MATERIAL_AVATAR_SHAPES.values():
+            raise ValueError("请选择有效的数字人形状")
+        command += ["--avatar-shape", shape]
 
 
 def avatar_driver(value):
@@ -384,13 +410,7 @@ def make_command(mode, values, advanced=""):
             if not reference:
                 raise ValueError("请为对口型数字人选择参考照片或视频")
             command += ["--avatar-ref", reference]
-            for key, choices in (("avatar_pos", MATERIAL_AVATAR_POSITIONS), ("avatar_shape", MATERIAL_AVATAR_SHAPES)):
-                value = str(values.get(key, "")).strip()
-                if value:
-                    selected = choices.get(value, value)
-                    if selected not in choices.values():
-                        raise ValueError("请选择有效的数字人位置或形状")
-                    command += ["--" + key.replace('_', '-'), selected]
+            append_avatar_placement(command, values)
             size = str(values.get("avatar_size", "")).strip()
             if size:
                 try:
@@ -406,7 +426,9 @@ def make_command(mode, values, advanced=""):
     elif mode == "avatar":
         driver = avatar_driver(values.get("driver"))
         command += ["--driver", driver]
-        mapping.update(shape="shape", pos="pos", size="size")
+        if values.get("pos"):
+            command += ["--pos", avatar_position(values["pos"])]
+        mapping.update(shape="shape", size="size")
         if driver == "video":
             mapping.update(avatar_video="avatar-video")
         else:
@@ -788,6 +810,55 @@ class DesktopApp:
             canvas.yview_scroll(steps * 3, "units")
         return "break"
 
+    def _avatar_placement_controls(self, mode, parent, row):
+        fields = self.fields[mode]
+        size = fields["size" if mode == "avatar" else "avatar_size"]
+        panel = self.ttk.Frame(parent)
+        panel.grid(row=row, column=2, columnspan=3, padx=(18, 0), sticky="ew")
+        panel.columnconfigure(0, weight=1)
+        percent = self.tk.DoubleVar(parent, value=22)
+        display = self.tk.StringVar(parent)
+
+        def resize(value):
+            size.set(f"{round(float(value)) / 100:g}")
+
+        def refresh(*_):
+            try:
+                ratio = float(size.get())
+                if not 0 < ratio <= 1:
+                    raise ValueError
+            except ValueError:
+                display.set("自定")
+                return
+            percent.set(ratio * 100)
+            display.set(f"{ratio:.1%}".replace(".0%", "%"))
+
+        self.ttk.Scale(panel, variable=percent, from_=5, to=50, length=90, command=resize).grid(
+            row=0, column=0, sticky="ew")
+        self.ttk.Label(panel, textvariable=display, width=7, anchor="center").grid(row=0, column=1)
+        self.ttk.Button(panel, text="预览并拖动位置…", command=lambda: self.open_avatar_layout(mode)).grid(
+            row=0, column=2, padx=(4, 0))
+        size.trace_add("write", refresh)
+        refresh()
+
+    def open_avatar_layout(self, mode):
+        from avatar_layout import AvatarLayout
+        fields = self.fields[mode]
+        values = {key: var.get() for key, var in fields.items()}
+        prefix = "" if mode == "avatar" else "avatar_"
+        position, size = fields[prefix + "pos"], fields[prefix + "size"]
+        shape = values[prefix + "shape"]
+        ref = values[prefix + "ref"]
+        if mode == "avatar" and avatar_driver(values["driver"]) == "video":
+            ref = values["avatar_video"]
+
+        def apply(pos, width):
+            position.set(position_label(pos))
+            size.set(width)
+
+        return AvatarLayout(self.window, mode, values, ref, MATERIAL_AVATAR_SHAPES.get(shape, shape),
+                            avatar_position(position.get()), size.get(), MATERIAL_AVATAR_POSITIONS, apply)
+
     def build_convert_tab(self):
         tk, ttk = self.tk, self.ttk
         mode = "convert"
@@ -803,7 +874,7 @@ class DesktopApp:
 
         io = self._section(panel, "输入与输出", 0)
         field(io, "input", "输入 PPTX", row=0, span=True, browse="pptx")
-        field(io, "stage", "生成到哪一步", "生成 PPT 和配音视频", row=1, choices=CONVERT_STAGES)
+        field(io, "stage", "生成到哪一步", CONVERT_VIDEO, row=1, choices=CONVERT_STAGES)
         ttk.Button(io, text="编辑逐页备注…", command=self.edit_input_notes).grid(
             row=1, column=2, columnspan=2, sticky="w", padx=(18, 0), pady=3)
         field(io, "output", "配音视频 MP4", row=2, span=True, browse="save")
@@ -814,6 +885,11 @@ class DesktopApp:
             variable = tk.BooleanVar(value=default)
             self.fields[mode][key] = variable
             ttk.Checkbutton(options, text=caption, variable=variable).pack(side="left", padx=(0, 18))
+        # Share the persisted stage with the dropdown so there is only one output choice.
+        self.convert_avatar_toggle = ttk.Checkbutton(
+            options, text="数字人对口型", variable=self.fields[mode]["stage"],
+            onvalue=CONVERT_AVATAR, offvalue=CONVERT_VIDEO)
+        self.convert_avatar_toggle.pack(side="left")
         self.convert_hint = tk.StringVar()
         self._hint(io, self.convert_hint, row=4)
 
@@ -826,14 +902,15 @@ class DesktopApp:
         self._voice_row(mode, speech, 2, "音色（可自定义）")
         self.convert_workers = field(speech, "workers", "并发配音数", "1", row=4, choices=["1", "2", "4", "8"])
 
-        avatar = self.convert_avatar_section = self._section(panel, "数字人（添加对口型数字人时使用）", 2)
+        avatar = self.convert_avatar_section = self._section(panel, "数字人对口型（MuseTalk）", 2)
         self.convert_avatar_rows = {
-            "avatar_ref": field(avatar, "avatar_ref", "参考照片 / 视频", row=0, span=True, browse="any"),
+            "avatar_ref": field(avatar, "avatar_ref", "参考照片 / 视频", row=0, span=True, browse="portrait"),
             "avatar_pos": field(avatar, "avatar_pos", "数字人位置", "右下角", row=1, choices=MATERIAL_AVATAR_POSITIONS),
             "avatar_shape": field(avatar, "avatar_shape", "数字人形状", "圆形", row=1, column=2,
                                   choices=MATERIAL_AVATAR_SHAPES),
             "avatar_size": field(avatar, "avatar_size", "宽度比例", "0.22", row=2),
         }
+        self._avatar_placement_controls(mode, avatar, 2)
 
         more = self._more_section(mode, panel, 3, "显示更多设置：中间目录、渲染与编码、术语表、背景音乐、片头片尾")
         field(more, "build", "中间文件目录", row=0, span=True, browse="dir")
@@ -878,8 +955,9 @@ class DesktopApp:
         field(driver, "avatar_video", "整段数字人视频", row=4, span=True, browse="video")
         field(driver, "idle", "待机视频", row=5, span=True, browse="video")
         field(driver, "shape", "小窗形状", "circle", row=6, choices=["circle", "rounded", "rect"])
-        field(driver, "pos", "默认位置", "br", row=6, column=2, choices=["br", "bl", "tr", "tl"])
+        field(driver, "pos", "默认位置", "右下角", row=6, column=2, choices=MATERIAL_AVATAR_POSITIONS)
         field(driver, "size", "小窗宽度比例", "0.22", row=7)
+        self._avatar_placement_controls(mode, driver, 7)
         self.avatar_hint = tk.StringVar()
         self._hint(driver, self.avatar_hint, row=8)
 
@@ -922,6 +1000,12 @@ class DesktopApp:
                         variable.set(value)
                     continue
                 choices = self.field_choices.get((mode, key))
+                if key in ("avatar_pos", "pos") and isinstance(value, str):
+                    try:
+                        variable.set(position_label(value))
+                    except ValueError:
+                        pass
+                    continue
                 if isinstance(value, str) and len(value) <= 4000 and (choices is None or value in choices):
                     variable.set(value)
         for mode, opened in (data.get("more") or {}).items():
@@ -1037,6 +1121,7 @@ class DesktopApp:
         field(avatar, "avatar_pos", "数字人位置", "右下角", row=1, choices=MATERIAL_AVATAR_POSITIONS)
         field(avatar, "avatar_shape", "数字人形状", "圆形", row=1, column=2, choices=MATERIAL_AVATAR_SHAPES)
         field(avatar, "avatar_size", "数字人宽度比例", "0.22", row=2)
+        self._avatar_placement_controls(mode, avatar, 2)
 
         plan = self._section(panel, "内容规划", 3)
         field(plan, "topic", "PPT 主题（可留空）", row=0, span=True)
@@ -1296,13 +1381,14 @@ class DesktopApp:
     def update_convert_mode(self):
         values = self.fields["convert"]
         review = values["dry_run"].get()
+        self.convert_avatar_toggle.state(["disabled" if review else "!disabled"])
         with_avatar = convert_stage(values["stage"].get()) == "avatar" and not review
         self.convert_avatar_section.grid() if with_avatar else self.convert_avatar_section.grid_remove()
         for widgets in self.convert_avatar_rows.values():
             for widget in widgets:
                 widget.grid() if with_avatar else widget.grid_remove()
         self.convert_hint.set("仅校对备注；完成后可编辑讲稿，再继续出片。" if review else
-            "先生成配音视频，再按每页音频生成同步口型；数字人成片另存为“视频名_avatar.mp4”。宽度比例 0.22 表示画面宽度的 22%。" if with_avatar else
+            "请在下方选择清晰的正面照片或视频。系统会保留配音视频，按逐页配音同步口型，另存为“视频名_avatar.mp4”。" if with_avatar else
             "按所选讲稿处理方式生成配音视频；生成或完善的 Notes 会保存在独立 PPT 副本中。")
 
     def update_avatar_mode(self):
@@ -1328,7 +1414,9 @@ class DesktopApp:
         elif kind == "save_pptx":
             path = filedialog.asksaveasfilename(parent=self.window, defaultextension=".pptx", filetypes=[("PowerPoint", "*.pptx")])
         else:
-            extensions = {"pptx": "*.pptx", "template": "*.pptx *.potx", "video": "*.mp4 *.mov *.mkv *.webm", "audio": "*.mp3 *.wav *.m4a", "json": "*.json"}
+            extensions = {"pptx": "*.pptx", "template": "*.pptx *.potx", "video": "*.mp4 *.mov *.mkv *.webm",
+                          "portrait": "*.jpg *.jpeg *.png *.bmp *.tif *.tiff *.avi *.mp4 *.mov *.flv *.mkv",
+                          "audio": "*.mp3 *.wav *.m4a", "json": "*.json"}
             path = filedialog.askopenfilename(parent=self.window, filetypes=[("支持的文件", extensions.get(kind, "*.*")), ("所有文件", "*.*")])
         if path:
             variable.set(path)
@@ -1500,7 +1588,8 @@ class DesktopApp:
         for artifact in result_artifacts(result or {}):
             self.ttk.Label(panel, text=artifact["label"] + "：" + artifact["path"], wraplength=630).grid(
                 row=row, column=0, sticky="w", pady=5, padx=(0, 12))
-            self.ttk.Button(panel, text="打开", command=lambda path=artifact["path"]: self.open_path(path)).grid(
+            action = "打开数字人成片" if artifact["key"] == "avatar" else "打开"
+            self.ttk.Button(panel, text=action, command=lambda path=artifact["path"]: self.open_path(path)).grid(
                 row=row, column=1, sticky="e", pady=5)
             row += 1
         buttons = self.ttk.Frame(panel)
@@ -1533,7 +1622,7 @@ class DesktopApp:
         if (origin_mode or self.mode()) == "materials":
             for key in ("tts", "voice", "speech_speed", "render", "video_encoder", "cpu_threads"):
                 values[key].set(self.fields["materials"][key].get())
-            values["stage"].set("生成 PPT 和配音视频")
+            values["stage"].set(CONVERT_VIDEO)
         values["input"].set(str(Path(path).resolve()))
         values["notes_mode"].set("保留原 Notes")
         values["output"].set("")

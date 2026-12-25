@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import sys
+from avatar_pip import parse_position
 from authoring.model_options import add_model_arguments, model_overrides, parse_notes_words
 from tts_voices import TTS_BACKENDS
 
@@ -98,7 +99,7 @@ def build_parser():
     parser.add_argument("--avatar-video")
     parser.add_argument("--avatar-output")
     parser.add_argument("--avatar-shape", choices=("circle", "rounded", "rect"))
-    parser.add_argument("--avatar-pos", choices=("tl", "tr", "bl", "br"))
+    parser.add_argument("--avatar-pos", type=parse_position, help="九宫格位置或横纵百分比，例如 75,20")
     parser.add_argument("--avatar-size")
     parser.add_argument("--avatar-idle")
     parser.add_argument("--avatar-cmd")

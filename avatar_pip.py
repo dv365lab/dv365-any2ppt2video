@@ -45,7 +45,12 @@ from typing import Optional
 
 __version__ = "0.5.0"
 
-POSITIONS = ("br", "bl", "tr", "tl")
+POSITION_PERCENT = {
+    "tl": (0, 0), "tc": (50, 0), "tr": (100, 0),
+    "ml": (0, 50), "mc": (50, 50), "mr": (100, 50),
+    "bl": (0, 100), "bc": (50, 100), "br": (100, 100),
+}
+POSITIONS = tuple(POSITION_PERCENT)
 
 
 # ------------------------------------------------------------------ 工具
@@ -169,10 +174,37 @@ def parse_size(spec: str, main_w: int, main_h: int, shape: str):
     return max(w, 2), max(h, 2)
 
 
-def position_xy(pos: str, main_w: int, main_h: int, w: int, h: int, margin: int):
-    x = main_w - w - margin if pos.endswith("r") else margin
-    y = main_h - h - margin if pos.startswith("b") else margin
-    return x, y
+def position_percent(pos: str) -> tuple[float, float]:
+    """Percentage of the travel available after accounting for the window and margins."""
+    if pos in POSITION_PERCENT:
+        return POSITION_PERCENT[pos]
+    try:
+        x, y = (float(s.strip().removesuffix("%")) for s in pos.split(","))
+        if 0 <= x <= 100 and 0 <= y <= 100:
+            return x, y
+    except (ValueError, AttributeError):
+        pass
+    raise ValueError("数字人位置应为九宫格位置或 0–100 的横、纵百分比，例如 75,20")
+
+
+def parse_position(pos: str) -> str:
+    if pos in POSITION_PERCENT:
+        return pos
+    x, y = position_percent(pos)
+    return f"{x:g},{y:g}"
+
+
+def default_margin(pos: str, main_w: int) -> int:
+    """Keep the inset for other presets, but let top-right and free placement reach the edges."""
+    return 0 if pos == "tr" or pos not in POSITIONS else round(main_w * .03)
+
+
+def position_xy(pos: str, main_w: int, main_h: int, w: int, h: int, margin: Optional[int] = None):
+    x, y = position_percent(pos)
+    if margin is None:
+        margin = default_margin(pos, main_w)
+    return (margin + round((main_w - w - 2 * margin) * x / 100),
+            margin + round((main_h - h - 2 * margin) * y / 100))
 
 
 def plan_segments(timeline: list, default_pos: str) -> list:
@@ -235,7 +267,7 @@ def prepare_timeline(timeline: list, total: float, fps: int) -> list:
 
 
 def generation_cache_key(driver: "CmdDriver", audio: Path, ref: Optional[Path],
-                         duration: float, fps: int, size: tuple) -> str:
+                         duration: float, fps: int, size: tuple, *, legacy=False) -> str:
     cwd = (driver.cwd or Path.cwd()).resolve()
     dependencies = {}
     for token in split_cmd(driver.template):
@@ -250,6 +282,10 @@ def generation_cache_key(driver: "CmdDriver", audio: Path, ref: Optional[Path],
                "audio": file_sha1(audio), "duration": round(duration, 9), "fps": fps, "size": size}
     if hasattr(driver, "cache_identity"):
         payload["driver_identity"] = driver.cache_identity
+    # MuseTalk generates the source at reference resolution. Only normalize_clip
+    # uses the display size. A custom command can consume {size} during inference.
+    if driver.name == "musetalk" and not legacy:
+        del payload["size"]
     return hashlib.sha256(json.dumps(payload, sort_keys=True, ensure_ascii=False).encode()).hexdigest()[:32]
 
 
@@ -501,6 +537,13 @@ def _build_track_from_driver(timeline: list, segments: list, build: Path, args, 
     cache = build / "avatar_cache"
     av_dir.mkdir(exist_ok=True)
     cache.mkdir(exist_ok=True)
+    old_sizes = {(w, h)}
+    if args.driver == "musetalk" and not args.force and (av_dir / "track.mp4").is_file():
+        try:
+            old_track = ffprobe_video(av_dir / "track.mp4")
+            old_sizes.add((old_track["width"], old_track["height"]))
+        except (RuntimeError, ValueError, KeyError):
+            pass  # A damaged previous track does not invalidate its source clips.
     ref = Path(args.ref).resolve() if args.ref else None
     idle = Path(args.idle).resolve() if args.idle else None
     clips: list[Path] = []
@@ -550,6 +593,16 @@ def _build_track_from_driver(timeline: list, segments: list, build: Path, args, 
                 die(f"找不到页面 {label} 音频 {audio}，请先完整运行 ppt2video.py")
             key = generation_cache_key(driver, audio, ref, dur, fps, (w, h))
             raw = cache / f"{key}.mp4"
+            if args.driver == "musetalk" and not args.force and not raw.exists():
+                for old_size in old_sizes:
+                    old_key = generation_cache_key(driver, audio, ref, dur, fps, old_size, legacy=True)
+                    old_raw = cache / f"{old_key}.mp4"
+                    if old_raw.is_file():
+                        try:
+                            raw.hardlink_to(old_raw)
+                        except OSError:
+                            raw = old_raw
+                        break
             cached = raw.exists() and not args.force
             if cached:
                 try:
@@ -608,7 +661,7 @@ def build_track_from_video(src: Path, build: Path, total: float, w: int, h: int,
 
 # ------------------------------------------------------------------ 叠加
 def compose(main: Path, track: Path, mask: Optional[Path], ring: Optional[Path], segments: list,
-            out: Path, info: dict, w: int, h: int, margin: int, args) -> None:
+            out: Path, info: dict, w: int, h: int, margin: Optional[int], args) -> None:
     groups: dict[str, list] = {}
     for a, b, pos in segments:
         if pos:
@@ -716,9 +769,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--idle", help="待机视频：无口播页循环播放，省去口型生成")
     p.add_argument("--avatar-video", help="driver=video 时的整段数字人视频")
     # 小窗外观
-    p.add_argument("--pos", choices=POSITIONS, default="br", help="默认位置，右下 br / 左下 bl / 右上 tr / 左上 tl")
+    p.add_argument("--pos", type=parse_position, default="br", help="九宫格 tl/tc/tr、ml/mc/mr、bl/bc/br，或横纵百分比 75,20")
     p.add_argument("--size", default="0.22", help="小窗尺寸：成片宽度比例（0.22）、比例对 0.3x0.17（均按成片宽度）或像素 420x236")
-    p.add_argument("--margin", type=float, default=0.03, help="到画面边缘的距离，占成片宽度比例")
+    p.add_argument("--margin", type=float, help="统一边距占成片宽度的比例。默认右上角和自由定位为 0，其他预设为 0.03")
     p.add_argument("--shape", choices=["circle", "rounded", "rect"], default="circle")
     p.add_argument("--radius", type=float, default=0.12, help="rounded 的圆角半径，占小窗短边比例")
     p.add_argument("--border", type=int, default=4, help="描边像素，0 关闭")
@@ -741,7 +794,7 @@ def main() -> None:
     args = build_parser().parse_args()
     if not 1 <= args.fps <= 120:
         die("--fps 必须在 1 到 120 之间")
-    if not math.isfinite(args.margin) or not 0 <= args.margin < 0.5:
+    if args.margin is not None and not 0 <= args.margin < 0.5:
         die("--margin 必须在 0（含）到 0.5（不含）之间")
     if not math.isfinite(args.radius) or not 0 <= args.radius <= 0.5:
         die("--radius 必须在 0 到 0.5 之间")
@@ -786,8 +839,12 @@ def main() -> None:
     info = ffprobe_video(main_mp4)
     timeline = prepare_timeline(timeline, info["duration"], args.fps)
     w, h = parse_size(args.size, info["width"], info["height"], args.shape)
-    margin = int(round(args.margin * info["width"]))
-    if w + 2 * margin > info["width"] or h + 2 * margin > info["height"]:
+    segments = plan_segments(timeline, args.pos)
+    margin = round(args.margin * info["width"]) if args.margin is not None else None
+    # A slide can override the requested position, so check every visible preset.
+    required = margin if margin is not None else max(
+        (default_margin(pos, info["width"]) for _, _, pos in segments if pos), default=0)
+    if w + 2 * required > info["width"] or h + 2 * required > info["height"]:
         die("小窗尺寸加边距超出画面，请减小 --size 或 --margin")
     if 2 * args.border >= min(w, h):
         die("--border 必须小于小窗短边的一半")
@@ -799,10 +856,11 @@ def main() -> None:
         blend = float(components[2]) if len(components) > 2 else 0.1
         if not 0.01 <= similarity <= 1 or not 0 <= blend <= 1:
             die("--chroma 的 similarity 必须在 0.01 到 1，blend 在 0 到 1")
-    segments = plan_segments(timeline, args.pos)
     total = info["duration"]
-    n_off = sum(1 for t in timeline if avatar_state(t) == "off")
-    log(f"成片 {info['width']}x{info['height']} {info['duration']:.1f}s，{len(timeline)} 页，"
+    # Intro, outro and timing gaps are not PPT pages, even when the final frame needs padding.
+    pages = [t for t in timeline if t.get("kind", "slide") == "slide"]
+    n_off = sum(1 for t in pages if avatar_state(t) == "off")
+    log(f"成片 {info['width']}x{info['height']} {info['duration']:.1f}s，{len(pages)} 页，"
         f"关闭小窗 {n_off} 页；小窗 {w}x{h} {args.shape} @ {args.pos}")
 
     out.parent.mkdir(parents=True, exist_ok=True)

@@ -63,6 +63,7 @@ from itertools import islice
 from pathlib import Path
 from typing import Optional
 
+from avatar_pip import parse_position
 from video_encoding import EncoderChoice, run_video_encode, validate_encoder_options
 from tts_voices import LOCAL_VOICE, TTS_BACKENDS
 from pronunciation import (DEFAULT_PRON_MAP, DEFAULT_RULES_PATH, HEX_LITERAL_RE, ACRONYM_RE,
@@ -1739,7 +1740,7 @@ def build_parser() -> argparse.ArgumentParser:
                    help="video 生成配音视频；avatar 继续用每页配音生成 MuseTalk 对口型数字人")
     p.add_argument("--avatar-ref", help="avatar 阶段的人物参考照片/视频；只校对时不需要")
     p.add_argument("--avatar-output", help="数字人成片 MP4，默认 <基础视频>_avatar.mp4")
-    p.add_argument("--avatar-pos", choices=("br", "bl", "tr", "tl"), default="br")
+    p.add_argument("--avatar-pos", type=parse_position, default="br", help="九宫格位置或横纵百分比，例如 75,20")
     p.add_argument("--avatar-shape", choices=("circle", "rounded", "rect"), default="circle")
     p.add_argument("--avatar-size", default="0.22", help="小窗尺寸：宽度比例 0.22、比例对 0.3x0.17，或像素 420x236")
     p.add_argument("--notes-mode", choices=("enhance", "missing", "keep"), default="keep",
@@ -1856,6 +1857,7 @@ def pipeline_args(config=None, **overrides):
         if action.choices is not None and value not in action.choices:
             raise ValueError(f"配置项 {key} 必须是: {', '.join(map(str, action.choices))}")
     vars(args).update(values)
+    args.avatar_pos = parse_position(args.avatar_pos)
     try:
         if isinstance(args.size, str):
             args.size = parse_size(args.size)
@@ -1925,7 +1927,7 @@ def _prepare_avatar_stage(args, video: Path, build: Path, inputs: list[Path]) ->
         w, h = avatar_pip.parse_size(args.avatar_size, *args.size, args.avatar_shape)
     except (ValueError, TypeError) as error:
         raise ValueError(f"--avatar-size 无效: {error}") from None
-    margin = round(defaults.margin * args.size[0])
+    margin = avatar_pip.default_margin(args.avatar_pos, args.size[0])
     if w + 2 * margin > args.size[0] or h + 2 * margin > args.size[1]:
         raise ValueError("数字人小窗尺寸加边距超出画面，请减小 --avatar-size")
     if min(w, h) <= 2 * defaults.border:

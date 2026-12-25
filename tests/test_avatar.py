@@ -53,6 +53,39 @@ class AvatarUnitTests(unittest.TestCase):
         self.assertEqual(avatar.parse_size("161x90", 640, 360, "rect"), (160, 90))
         self.assertEqual(avatar.position_xy("br", 640, 360, 160, 90, 10), (470, 260))
 
+    def test_top_right_and_free_placement_reach_edges_unless_margin_explicit(self):
+        for pos in ("tr", "100,0"):
+            self.assertEqual(avatar.position_xy(pos, 1920, 1080, 422, 422), (1498, 0))
+            self.assertEqual(avatar.position_xy(pos, 1920, 1080, 422, 422, 58), (1440, 58))
+        self.assertEqual(avatar.position_xy("br", 1920, 1080, 422, 422), (1440, 600))
+        self.assertEqual(avatar.position_xy("tl", 1920, 1080, 422, 422), (58, 58))
+        self.assertEqual(avatar.position_xy("99,1", 1080, 1920, 180, 120), (891, 18))
+
+    def test_nine_positions_and_free_placement_respect_window_and_margin(self):
+        for pos, x, y in (("tl", 10, 10), ("mc", 240, 135), ("bc", 240, 260),
+                          ("100,0", 470, 10), ("25%, 40%", 125, 110)):
+            self.assertEqual(avatar.position_xy(pos, 640, 360, 160, 90, 10), (x, y))
+        self.assertEqual(len(avatar.POSITIONS), 9)
+        for pos in ("-1,0", "100,101", "bad", "0,nan", "1,2,3"):
+            with self.assertRaises(ValueError):
+                avatar.parse_position(pos)
+        self.assertEqual(avatar.plan_segments([
+            {"start": 0, "duration": 1}, {"start": 1, "duration": 2, "avatar": "tl"},
+            {"start": 3, "duration": 1, "avatar": "off"}], "37,50"),
+            [(0, 1, "37,50"), (1, 3, "tl"), (3, 4, None)])
+
+    def test_musetalk_cache_is_independent_of_display_size(self):
+        with tempfile.TemporaryDirectory() as folder:
+            audio = Path(folder) / "page.wav"
+            audio.write_bytes(b"voice")
+            driver = avatar.CmdDriver("run {audio} {out}", Path(folder), False)
+            driver.name = "musetalk"
+            def key(width, legacy=False):
+                return avatar.generation_cache_key(driver, audio, None, 1, 25, (width, width), legacy=legacy)
+            self.assertEqual(key(200), key(400))
+            self.assertNotEqual(key(200, True), key(400, True))
+            self.assertNotEqual(key(200), key(200, True))
+
     def test_intro_outro_default_off(self):
         entries = [{"kind": "intro", "start": 0, "duration": 1},
                    {"slide": 1, "start": 1, "duration": 2},

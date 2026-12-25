@@ -19,6 +19,54 @@ def choose_batch_size(total_gb, free_gb):
     return 8
 
 
+@contextmanager
+def multiscale_face_detection(detector, cv2):
+    """Retry missed faces on smaller copies. MuseTalk still receives original-frame coordinates."""
+    original = detector.get_detections_for_batch
+    attempted = found = False
+    reported = False
+
+    def detect(images):
+        nonlocal attempted, found, reported
+        boxes = list(original(images))
+        for index, box in enumerate(boxes):
+            if box is not None:
+                continue
+            frame = images[index]
+            height, width = frame.shape[:2]
+            for edge in (640, 384, 256):
+                scale = edge / max(width, height)
+                if scale >= 1 or min(width, height) * scale < 64:
+                    continue
+                size = round(width * scale), round(height * scale)
+                resized = cv2.resize(frame, size, interpolation=cv2.INTER_AREA)
+                candidate = original(resized[None, ...])[0]
+                if candidate is None:
+                    continue
+                x1, y1, x2, y2 = (max(0, min(full, round(value * full / small)))
+                                  for value, full, small in zip(candidate, (width, height) * 2, size * 2))
+                if x2 > x1 and y2 > y1:
+                    boxes[index] = (x1, y1, x2, y2)
+                    if not reported:
+                        print(f"[人脸检测] 原尺寸漏检，已在 {size[0]}×{size[1]} 找到人脸，继续使用原图生成口型。", flush=True)
+                        reported = True
+                    break
+        attempted |= bool(boxes)
+        found |= any(box is not None for box in boxes)
+        return boxes
+
+    detector.get_detections_for_batch = detect
+    try:
+        yield
+    except ZeroDivisionError:
+        # Upstream prints mean landmark offsets even when every frame was missed.
+        if not attempted or found:
+            raise
+        raise ValueError("参考素材中未检测到人脸，请换用一张脸部清晰、正面且无遮挡的照片或视频。") from None
+    finally:
+        detector.get_detections_for_batch = original
+
+
 def quantize_vae_image(image):
     """Match upstream NumPy FP32 rounding, then transfer contiguous BGR bytes."""
     import torch
@@ -196,7 +244,7 @@ def accelerated_inference(arguments, mask_cache=None, cuda_vae=True):
     import numpy as np
     from PIL import Image
     from omegaconf import OmegaConf
-    from musetalk.utils import blending
+    from musetalk.utils import blending, preprocessing
     config_path = _argument(arguments, "--inference_config")
     result_dir = _argument(arguments, "--result_dir")
     version = _argument(arguments, "--version", "v15")
@@ -258,7 +306,7 @@ def accelerated_inference(arguments, mask_cache=None, cuda_vae=True):
         return original_system(command)
     blending.get_image, cv2.imwrite, os.system = cached_blender, write_frame, system
     try:
-        with cuda_vae_postprocessing(enabled=cuda_vae):
+        with multiscale_face_detection(preprocessing.fa, cv2), cuda_vae_postprocessing(enabled=cuda_vae):
             if cuda_vae:
                 print("[加速] VAE 像素量化和 RGB/BGR 转换在 CUDA 完成，仅传输 uint8 帧", flush=True)
             yield

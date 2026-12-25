@@ -11,6 +11,23 @@ AVATAR_STAGE = '生成 PPT 和配音视频并添加对口型数字人'
 
 
 class ConvertAvatarCommandTests(unittest.TestCase):
+    def test_custom_position_round_trips_through_all_three_cli_parsers(self):
+        import avatar_pip
+        import ppt2video
+        import materials2video
+        for mode, module, source in [('convert', ppt2video, 'deck.pptx'),
+                                     ('materials', materials2video, 'source.txt'),
+                                     ('avatar', avatar_pip, 'deck.mp4')]:
+            with self.subTest(mode=mode):
+                prefix = '' if mode == 'avatar' else 'avatar_'
+                values = {'input': source, 'stage': 'avatar', prefix + 'ref': 'photo.png',
+                          prefix + 'size': '0.17', prefix + 'pos': '83.5%, 12%'}
+                args = module.build_parser().parse_args(make_command(mode, values)[3:])
+                self.assertEqual(getattr(args, prefix + 'pos'), '83.5,12')
+                self.assertEqual(str(getattr(args, prefix + 'size')), '0.17')
+        with self.assertRaises(ValueError):
+            ppt2video.pipeline_args(avatar_pos='33,200')
+
     def test_json_job_resolves_avatar_paths_relative_to_job(self):
         from any2video_adapter import load_job
         with tempfile.TemporaryDirectory() as tmp:
@@ -65,6 +82,7 @@ class ConvertAvatarCommandTests(unittest.TestCase):
             publish(record)
             result = load_task_result(context)
             self.assertEqual(result['stage'], 'avatar')
+            self.assertEqual(result_artifacts(result)[0]['key'], 'avatar')
             self.assertEqual({a['key'] for a in result_artifacts(result)}, {'pptx', 'video', 'avatar'})
             for broken in ({**record, 'status': 'failed'}, {**record, 'stage': 'video'},
                            {**record, 'avatar': str(root / 'missing.mp4')}):
@@ -87,6 +105,100 @@ class ConvertAvatarTkTests(unittest.TestCase):
     def tearDownClass(cls):
         cls.app.closed = True
         cls.window.destroy()
+
+    def test_top_right_preview_matches_drag_limit(self):
+        values = self.app.fields['convert']
+        for key in ('avatar_pos', 'avatar_size', 'vertical'):
+            self.addCleanup(values[key].set, values[key].get())
+        values['avatar_pos'].set('右上角')
+        values['avatar_size'].set('0.22')
+        for vertical in (False, True):
+            values['vertical'].set(vertical)
+            dialog = self.app.open_avatar_layout('convert')
+            try:
+                for size in (22, 13):
+                    dialog.slider.set(size)
+                    x, y, w, h = dialog.bounds
+                    self.assertEqual((x + w, y), (dialog.width, 0))
+                    self.assertIn('右边距 0 px，上边距 0 px', dialog.stats.get())
+                dialog.press(type('Point', (), {'x': x + 5, 'y': 5})())
+                dialog.drag(type('Point', (), {'x': x + 2, 'y': 8})())
+                self.assertEqual(dialog.bounds[:2], (x - 3, 3))
+                dialog.drag(type('Point', (), {'x': dialog.width, 'y': -10})())
+                self.assertEqual(dialog.pos, '100,0')
+                self.assertEqual(dialog.bounds, (x, 0, w, h))
+            finally:
+                dialog.destroy()
+
+    def test_preview_drag_resize_cancel_apply_and_restore(self):
+        values = self.app.fields['convert']
+        for key in ('avatar_pos', 'avatar_size', 'vertical'):
+            self.addCleanup(values[key].set, values[key].get())
+        values['avatar_pos'].set('右上角')
+        values['avatar_size'].set('0.22')
+        dialog = self.app.open_avatar_layout('convert')
+        dialog.slider.set(15)
+        dialog.place_at('mc')
+        dialog.destroy()
+        self.assertEqual(values['avatar_size'].get(), '0.22')
+        self.assertEqual(values['avatar_pos'].get(), '右上角')
+
+        values['vertical'].set(True)
+        dialog = self.app.open_avatar_layout('convert')
+        dialog.slider.set(18)
+        dialog.press(type('Point', (), {'x': 100, 'y': 110})())
+        dialog.drag(type('Point', (), {'x': 65, 'y': 140})())
+        custom = dialog.pos
+        self.assertIn(',', custom)
+        dialog.accept()
+        self.assertEqual(values['avatar_size'].get(), '0.18')
+        saved = values['avatar_pos'].get()
+        values['avatar_pos'].set('右下角')
+        self.app.apply_preferences({'fields': {'convert': {'avatar_pos': saved}}})
+        self.assertEqual(values['avatar_pos'].get(), saved)
+        dialog = self.app.open_avatar_layout('convert')
+        self.assertEqual(dialog.pos, custom)
+        dialog.place_at('bc')
+        dialog.accept()
+        self.assertEqual(values['avatar_pos'].get(), '底部居中')
+
+    def test_lipsync_checkbox_drives_the_same_stage_and_command_as_the_dropdown(self):
+        fields = self.app.fields['convert']
+        toggle = self.app.convert_avatar_toggle
+        self.addCleanup(fields['stage'].set, fields['stage'].get())
+        self.addCleanup(fields['dry_run'].set, fields['dry_run'].get())
+        self.addCleanup(fields['avatar_ref'].set, fields['avatar_ref'].get())
+
+        def command():
+            values = {key: variable.get() for key, variable in fields.items()}
+            return make_command('convert', dict(values, input='course.pptx'))
+
+        self.assertTrue(toggle.instate(['!selected', '!disabled']))
+        toggle.invoke()
+        self.assertEqual(fields['stage'].get(), AVATAR_STAGE)
+        self.assertTrue(self.app.convert_avatar_section.grid_info())
+        fields['avatar_ref'].set('person.png')
+        cmd = command()
+        self.assertEqual(cmd[cmd.index('--stage') + 1], 'avatar')
+        self.assertEqual(cmd[cmd.index('--avatar-ref') + 1], 'person.png')
+
+        fields['dry_run'].set(True)
+        self.assertTrue(toggle.instate(['disabled']))
+        self.assertNotIn('--avatar-ref', command())
+        fields['dry_run'].set(False)
+        self.assertTrue(toggle.instate(['selected', '!disabled']))
+        toggle.invoke()
+        self.assertFalse(self.app.convert_avatar_section.grid_info())
+        cmd = command()
+        self.assertEqual(cmd[cmd.index('--stage') + 1], 'video')
+        self.assertNotIn('--avatar-ref', cmd)
+
+        fields['stage'].set(AVATAR_STAGE)
+        self.assertTrue(toggle.instate(['selected']))
+        fields['stage'].set('生成 PPT 和配音视频')
+        self.assertFalse(toggle.instate(['selected']))
+        self.app.apply_preferences({'fields': {'convert': {'stage': AVATAR_STAGE}}})
+        self.assertTrue(toggle.instate(['selected']))
 
     def test_stage_switch_shows_controls_and_review_temporarily_hides_them(self):
         fields = self.app.fields['convert']
